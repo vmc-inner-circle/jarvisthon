@@ -1,0 +1,35 @@
+app = "jarvisthon"
+primary_region = "nrt"
+
+[build]
+
+[env]
+  ALLOWED_GUILDS = "1419394745616040059"
+
+[[mounts]]
+  source = "jarvisthon_data"
+  destination = "/data"
+
+[http_service]
+  internal_port = 8080
+  force_https = true
+  # 디스코드 연결을 늘 붙잡고 있어야 해서 꺼지지 않게 한다
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [http_service.concurrency]
+    type = "connections"
+    soft_limit = 500
+    hard_limit = 1000
+
+  [[http_service.checks]]
+    interval = "30s"
+    timeout = "5s"
+    grace_period = "20s"
+    method = "GET"
+    path = "/health"
+
+[[vm]]
+  size = "shared-cpu-1x"
+  memory = "512mb"
