@@ -1,0 +1,11 @@
+{
+  "name": "jarvisthon",
+  "version": "0.1.0",
+  "description": "자비스톤 런타임 — 팀 디스코드 채널의 내 메시지를 이 PC의 Claude Code·Codex·Antigravity가 받아 일한다",
+  "type": "module",
+  "bin": { "jarvisthon": "runtime/cli.js" },
+  "files": ["runtime"],
+  "engines": { "node": ">=18" },
+  "scripts": { "test": "node scripts/e2e-local.js" },
+  "dependencies": { "cross-spawn": "^7.0.6", "ws": "^8.18.0" }
+}
