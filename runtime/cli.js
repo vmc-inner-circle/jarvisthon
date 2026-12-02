@@ -9,6 +9,8 @@ import crypto from "node:crypto";
 import readline from "node:readline/promises";
 import WebSocket from "ws";
 import { AGENTS, installedAgents, runTurn } from "./agents.js";
+import { practiceCommand, shimDir, AGENT_GUIDE } from "./practice.js";
+import { fileURLToPath } from "node:url";
 
 const VERSION = "0.1.0";
 const DEFAULT_SERVER = "wss://jarvisthon.vibemafiaclub.com/runtime";
@@ -29,6 +31,10 @@ if (flag("help") || flag("h")) {
   npx github:vmc-inner-circle/jarvisthon        이 폴더에서 자비스를 켠다
   --setup        이름·에이전트를 다시 고른다
   --server URL   서버 주소(운영진 안내가 있을 때만)
+
+  jarvisthon problems                 연습 문항 목록
+  jarvisthon get <번호|all>           연습 문항을 ./problems/ 로 받기
+  jarvisthon submit <번호> <답.json>  연습 채점(PASS·FAIL·FORMAT)
 `);
   process.exit(0);
 }
@@ -70,6 +76,23 @@ async function setup(prev = {}) {
   return cfg;
 }
 
+const SUB = ["problems", "get", "submit"];
+if (SUB.includes(argv[0])) {
+  const c = readJson(CONFIG, null);
+  if (!c) {
+    console.error("런타임을 먼저 한 번 켜서 디스코드에 연결해 주세요.");
+    process.exit(1);
+  }
+  const srv = opt("server") || process.env.JARVISTHON_SERVER || c.server || DEFAULT_SERVER;
+  try {
+    await practiceCommand(argv[0], argv.slice(1).filter((a, i, all) => a !== "--server" && all[i - 1] !== "--server"), { cfg: c, server: srv });
+  } catch (e) {
+    console.error(`실패: ${e.message}`);
+    process.exitCode = 2;
+  }
+  process.exit();
+}
+
 let cfg = readJson(CONFIG, null);
 if (!cfg || flag("setup")) cfg = await setup(cfg ?? {});
 if (!installedAgents().includes(cfg.agent)) {
@@ -80,6 +103,11 @@ if (!installedAgents().includes(cfg.agent)) {
 const cwd = process.cwd();
 const server = opt("server") || process.env.JARVISTHON_SERVER || DEFAULT_SERVER;
 const sessions = readJson(SESSIONS, {});
+// 에이전트가 jarvisthon 명령(연습 채점)을 부를 수 있게
+if (cfg.server !== server) writeJson(CONFIG, (cfg = { ...cfg, server }));
+const bin = shimDir(HOME, fileURLToPath(import.meta.url));
+process.env.PATH = `${bin}${path.delimiter}${process.env.PATH}`;
+process.env.JARVISTHON_HOME = HOME;
 const sessionKey = (channelId) => `${cwd}::${channelId}::${cfg.agent}`;
 
 console.log(`\n${cfg.name} (${AGENTS[cfg.agent].label}) · 작업 폴더 ${cwd}`);
@@ -95,7 +123,7 @@ function pump(ws) {
   console.log(`▶ ${task.text.slice(0, 80).replace(/\n/g, " ")}`);
   const turn = runTurn({
     agent: cfg.agent,
-    prompt: task.text,
+    prompt: sessions[key] ? task.text : `${AGENT_GUIDE}\n${task.text}`,
     sessionId: sessions[key],
     cwd,
     onProgress: (p) => send(ws, { type: "progress", id: task.id, ...p }),

@@ -33,11 +33,25 @@ npx github:vmc-inner-circle/jarvisthon
 
 에이전트는 확인 없이 명령을 실행하는 모드로 돈다(내 메시지만 받으므로 내가 터미널에서 시키는 것과 같다). 작업 폴더는 런타임을 켠 폴더다.
 
+## 연습 채점
+
+런타임이 켜져 있으면 에이전트가 터미널에서 바로 부를 수 있다(런타임이 PATH에 넣어 준다). 사람이 쳐도 된다.
+
+| 명령 | 하는 일 |
+|---|---|
+| `jarvisthon problems` | 연습 문항 목록(번호·난이도·질문) |
+| `jarvisthon get <번호\|all>` | 지문(`prompt.md`)과 입력(`input/`)을 `./problems/<문항>/`로 받는다 |
+| `jarvisthon submit <번호> <답.json>` | 연습 채점 — **PASS · FAIL · FORMAT 한 단어만** 나온다. 정답·틀린 이유는 주지 않는다 |
+
+- 디스코드에 연결된 런타임만 쓸 수 있다. 제출은 1초에 한 번.
+- 연습 입력은 본 채점 입력과 다르다 — 답을 외워 두면 본 채점에서 통과하지 못한다.
+
 ## 운영진: 서버
 
-**운영 중: Fly.io app `jarvisthon`**(도쿄 nrt, shared-cpu-1x 512MB, 볼륨 `jarvisthon_data`→`/data`, 상시 1대) · 주소 `wss://jarvisthon.vibemafiaclub.com/runtime`(호스팅케이알 CNAME → `jarvisthon.fly.dev`) · 결제 계정 greatsumini@gmail.com(Free 플랜, 월 $5 사용량 안) · **행사 후 `fly apps destroy jarvisthon`**
+**운영 중: Fly.io app `jarvisthon`**(도쿄 nrt, shared-cpu-1x 512MB, 볼륨 `jarvisthon_data`→`/data`, 상시 1대) · 주소 `wss://jarvisthon.vibemafiaclub.com/runtime`(호스팅케이알 CNAME → `jarvisthon.fly.dev`) · Free 플랜(월 $5 사용량 안) · **행사 후 `fly apps destroy jarvisthon`**
 
 ```bash
+uv run server/build-problems.py <문항 원본 폴더>       # 연습 묶음 server/problems/ (git 밖, 본 채점 final/은 넣지 않음)
 cd server && fly deploy --remote-only --ha=false    # 배포 (토큰은 fly secrets DISCORD_TOKEN)
 fly logs -a jarvisthon
 ```
@@ -62,3 +76,7 @@ node scripts/e2e-local.js claude   # 하나만
 ```
 
 확인하는 것: 연결 코드 → 파일 만들기 → 대화 이어 가기 → 남의 메시지 무시.
+
+```bash
+node scripts/e2e-practice.js claude   # 연습 채점: 연결 전 거절 · 목록 · 받기 · PASS/FAIL/FORMAT · 에이전트가 스스로 p01을 받아 풀고 제출
+```

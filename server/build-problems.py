@@ -1,0 +1,86 @@
+# /// script
+# requires-python = ">=3.11"
+# ///
+"""문항 원본 폴더 → 서버에 넣을 연습 묶음(server/problems/).
+
+  uv run server/build-problems.py <문항 원본 폴더> [--only p01,p03]
+
+문항마다 넣는 것: 참가자 지문(운영진 메모 줄 `---` 아래는 뺀다) · meta.json · 연습 입력 · 연습 정답 ·
+채점에 필요한 코드(check.py 또는 공용 judge.py, judge_common.py, 공용 묶음 _scm·_receipt).
+본 채점 한 벌(final/)과 모범 풀이(solution/)는 넣지 않는다.
+연습 = practice/ 폴더, 없으면 gen.py seed 0(REQUIREMENTS §2).
+"""
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+import sys
+import tempfile
+from pathlib import Path
+
+src = Path(sys.argv[1]).resolve()
+only = None
+if "--only" in sys.argv:
+    only = set(sys.argv[sys.argv.index("--only") + 1].split(","))
+out = Path(__file__).resolve().parent / "problems"
+shutil.rmtree(out, ignore_errors=True)
+out.mkdir()
+
+for f in ("judge.py", "judge_common.py"):
+    shutil.copy(src / f, out / f)
+for d in src.glob("_*"):
+    if d.is_dir() and not d.name.startswith("__"):
+        shutil.copytree(d, out / d.name, ignore=shutil.ignore_patterns("__pycache__"))
+
+index = []
+for p in sorted(src.glob("p[0-9]*-*")):
+    meta = json.loads((p / "meta.json").read_text(encoding="utf-8"))
+    if only and meta["id"] not in only:
+        continue
+    dst = out / p.name
+    dst.mkdir()
+    prompt = (p / "prompt.md").read_text(encoding="utf-8").split("\n")
+    if prompt and prompt[0].strip() == "---":  # 문서 머리말(frontmatter)을 뗀다
+        end = next(i for i in range(1, len(prompt)) if prompt[i].strip() == "---")
+        prompt = prompt[end + 1:]
+    cut = next((i for i, line in enumerate(prompt) if line.strip() == "---"), len(prompt))  # 아래는 운영진 메모
+    body = "\n".join(prompt[:cut]).strip()
+    if "## 결과 형식" not in body:
+        sys.exit(f"{p.name}: 참가자 지문에 '## 결과 형식'이 없다")
+    (dst / "prompt.md").write_text(body + "\n", encoding="utf-8")
+    shutil.copy(p / "meta.json", dst / "meta.json")
+    for f in p.glob("*.py"):
+        if f.name != "gen.py":
+            shutil.copy(f, dst / f.name)
+
+    if (p / "practice").is_dir():
+        shutil.copytree(p / "practice" / "input", dst / "input")
+        shutil.copy(p / "practice" / "answer.json", dst / "answer.json")
+    elif (p / "gen.py").exists():
+        with tempfile.TemporaryDirectory() as tmp:
+            r = subprocess.run(["uv", "run", "-q", str(p / "gen.py"), "--seed", "0", "--out", tmp], capture_output=True, text=True)
+            if r.returncode:
+                sys.exit(f"{p.name} gen 실패: {r.stderr[-500:]}")
+            shutil.copytree(Path(tmp) / "public", dst / "input")
+            shutil.copy(Path(tmp) / "answer.json", dst / "answer.json")
+    else:
+        sys.exit(f"{p.name}: practice/도 gen.py도 없다")
+
+    parts = meta["parts"]
+    for key, part in parts.items():
+        index.append({
+            "id": meta["id"] if list(parts) == ["main"] else f"{meta['id']}{key}",
+            "folder": p.name,
+            "part": key,
+            "single": list(parts) == ["main"],
+            "title": meta.get("title", ""),
+            "ask": part.get("ask", ""),
+            "difficulty": part.get("difficulty", ""),
+            "checker": "check.py" if (p / "check.py").exists() else "judge.py",
+        })
+    size = sum(f.stat().st_size for f in (dst / "input").rglob("*") if f.is_file())
+    print(f"{p.name}: 질문 {len(parts)}개 · 입력 {size / 1e6:.1f}MB")
+
+(out / "index.json").write_text(json.dumps(index, ensure_ascii=False, indent=1), encoding="utf-8")
+print(f"문항 {len(index)}개 → {out}")

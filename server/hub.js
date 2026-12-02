@@ -168,5 +168,11 @@ export function createHub({ stateFile, adapter, log = console.log }) {
     }));
   }
 
-  return { onRuntime, onChat, status };
+  // 디스코드 계정과 짝지어진 런타임만 연습 채점을 쓴다
+  function member(key) {
+    const rt = state.runtimes[key];
+    return rt?.userId ? rt : null;
+  }
+
+  return { onRuntime, onChat, status, member };
 }
