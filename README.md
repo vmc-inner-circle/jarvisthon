@@ -35,6 +35,15 @@ npx github:vmc-inner-circle/jarvisthon
 
 ## 운영진: 서버
 
+**운영 중: Fly.io app `jarvisthon`**(도쿄 nrt, shared-cpu-1x 512MB, 볼륨 `jarvisthon_data`→`/data`, 상시 1대) · 주소 `wss://jarvisthon.vibemafiaclub.com/runtime`(호스팅케이알 CNAME → `jarvisthon.fly.dev`) · 결제 계정 greatsumini@gmail.com(Free 플랜, 월 $5 사용량 안) · **행사 후 `fly apps destroy jarvisthon`**
+
+```bash
+cd server && fly deploy --remote-only --ha=false    # 배포 (토큰은 fly secrets DISCORD_TOKEN)
+fly logs -a jarvisthon
+```
+
+로컬에서 띄울 때:
+
 ```bash
 cd server && npm install
 DISCORD_TOKEN=… ALLOWED_GUILDS=<서버ID> STATE_FILE=./state.json node index.js
