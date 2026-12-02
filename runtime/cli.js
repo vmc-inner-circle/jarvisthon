@@ -57,7 +57,14 @@ async function setup(prev = {}) {
     console.error("\n이 PC에서 Claude Code·Codex·Antigravity를 찾지 못했어요. 하나를 설치하고 로그인한 뒤 다시 실행해 주세요.");
     process.exit(1);
   }
-  const rl = readline.createInterface({ input: process.stdin, output: process.stdout });
+  // 한 줄씩 읽는다 — 키보드로 칠 때와 미리 넣은 입력(파이프) 모두 같은 순서로 받는다
+  const rl = readline.createInterface({ input: process.stdin, output: process.stdout, terminal: process.stdin.isTTY });
+  const lines = rl[Symbol.asyncIterator]();
+  rl.question = async (q) => {
+    process.stdout.write(q);
+    const { value } = await lines.next();
+    return value ?? "";
+  };
   console.log("\n자비스톤 런타임 설정");
   let agent = found[0];
   if (found.length > 1) {
