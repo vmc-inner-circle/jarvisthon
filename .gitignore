@@ -2,3 +2,9 @@ node_modules
 state.json
 .env
 server/problems/
+
+# 문항 비밀(본 채점 입력·모범 풀이·입력 생성기)이 이 공개 레포에 실수로 들어오지 않게 막는다.
+# 문항 원본은 출제자만 보는 별도 레포에 둔다 — 정할 것은 목요일 싱크에서.
+**/final/
+**/solution/
+**/gen.py
