@@ -67,30 +67,33 @@ const code = await new Promise((resolve) => {
 await hub.onChat({ userId: "u1", userName: "시험", channelId: "c1", text: `연결 ${code}` });
 await finals.shift();
 
+// 문항 이름을 고정하지 않는다 — 포장된 목록의 첫 문항(질문이 여럿이면 첫 질문)으로 시험한다
+const q = JSON.parse(fs.readFileSync(path.join(root, "server/problems/index.json"), "utf8"))[0];
 expect("문항 목록", await run("problems"), "개. 받기");
-expect("문항 받기", await run("get", "p01"), "p01-overdue-ledger");
-const prac = path.join(root, "server/problems/p01-overdue-ledger/answer.json");
-const right = JSON.parse(fs.readFileSync(prac, "utf8"));
-delete right._traps;
+expect("문항 받기", await run("get", q.id), q.folder);
+const right = JSON.parse(fs.readFileSync(path.join(root, "server/problems", q.folder, "answer.json"), "utf8"));
+// 오답: 값 모양은 그대로 두고 내용만 바꾼다(목록 → 빈 목록, 수 → -1, 글 → "X", 객체 → 칸마다)
+const spoil = (v) =>
+  Array.isArray(v) ? (v.length ? [] : ["X"]) : typeof v === "number" ? -1 : typeof v === "string" ? "X" : v && typeof v === "object" ? Object.fromEntries(Object.entries(v).map(([k, x]) => [k, spoil(x)])) : v;
 fs.writeFileSync(path.join(work, "right.json"), JSON.stringify(right));
-fs.writeFileSync(path.join(work, "wrong.json"), JSON.stringify({ overdue: [] }));
+fs.writeFileSync(path.join(work, "wrong.json"), JSON.stringify(spoil(right)));
 fs.writeFileSync(path.join(work, "broken.json"), "{");
-expect("정답 제출", await run("submit", "p01", "right.json"), "p01 PASS");
+expect("정답 제출", await run("submit", q.id, "right.json"), `${q.id} PASS`);
 await new Promise((r) => setTimeout(r, 1100));
-expect("오답 제출", await run("submit", "p01", "wrong.json"), "p01 FAIL");
+expect("오답 제출", await run("submit", q.id, "wrong.json"), `${q.id} FAIL`);
 await new Promise((r) => setTimeout(r, 1100));
-expect("깨진 제출", await run("submit", "p01", "broken.json"), "p01 FORMAT");
+expect("깨진 제출", await run("submit", q.id, "broken.json"), `${q.id} FORMAT`);
 
 // 에이전트가 스스로 받아 풀고 내는지
 const t0 = Date.now();
 await hub.onChat({
   userId: "u1", userName: "시험", channelId: "c1",
-  text: "연습 문항 p01을 받아서 풀고 연습 채점에 내 줘. 마지막 줄에 채점 결과 한 단어만 적어.",
+  text: `연습 문항 ${q.id}을 받아서 풀고 연습 채점에 내 줘. 마지막 줄에 채점 결과 한 단어만 적어.`,
 });
 const reply = await finals.shift();
 const log = fs.readFileSync(path.join(tmp, "practice.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l));
 const last = log[log.length - 1];
-const ok = log.length >= 4 && last.id === "p01";
+const ok = log.length >= 4 && last.id === q.id;
 if (!ok) failed++;
 console.log(`${ok ? "PASS" : "FAIL"} ${agent}가 스스로 받아 풀고 제출 · ${((Date.now() - t0) / 1000).toFixed(0)}초 · 서버 기록 ${last.result} · 답 끝 ${JSON.stringify(reply.trim().split("\n").pop())}`);
 
