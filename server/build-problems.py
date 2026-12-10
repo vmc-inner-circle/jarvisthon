@@ -68,7 +68,9 @@ for p in sorted(src.glob("p[0-9]*-*")):
     for f in p.glob("*.py"):
         if f.name != "gen.py":
             shutil.copy(f, dst / f.name)
-    if (p / "server").is_dir():  # 서버형 문항 — 문항 서버 코드(start.sh가 server/serve.sh로 띄운다)
+    serve = p / "server" / "serve.sh"
+    host_only = serve.is_file() and "jarvisthon:host-only" in serve.read_text(encoding="utf-8")  # 맥에서 띄우는 문항 서버(p34 등)
+    if (p / "server").is_dir() and not host_only:  # 서버형 문항 — 문항 서버 코드(start.sh가 server/serve.sh로 띄운다)
         shutil.copytree(p / "server", dst / "server", ignore=shutil.ignore_patterns("__pycache__"))
 
     if (p / "practice").is_dir():
