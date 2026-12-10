@@ -36,7 +36,7 @@ export function createPractice({ dir, logFile, isMember, log = console.log }) {
     return out;
   }
 
-  function grade(q, submission) {
+  function grade(q, submission, submitter = "") {
     return new Promise((resolve) => {
       const tmp = path.join(os.tmpdir(), `sub-${crypto.randomUUID()}.json`);
       fs.writeFileSync(tmp, submission);
@@ -46,7 +46,8 @@ export function createPractice({ dir, logFile, isMember, log = console.log }) {
         q.checker === "check.py"
           ? ["run", "-q", path.join(folder, "check.py"), "--answer", answer, "--submission", tmp, "--verbose", ...(q.single ? [] : ["--part", q.part])]
           : ["run", "-q", path.join(dir, "judge.py"), "--problem", folder, "--answer", answer, "--submission", tmp, "--verbose", ...(q.single ? [] : ["--part", q.part])];
-      const child = spawn("uv", args, { cwd: folder });
+      // p61·p62는 같은 토큰을 다른 사람이 내면 돌려쓰기로 본다 — 채점기에 제출자를 넘긴다
+      const child = spawn("uv", args, { cwd: folder, env: { ...process.env, JARVISTHON_SUBMITTER: submitter } });
       let out = "";
       child.stdout.on("data", (d) => (out += d));
       child.stderr.on("data", (d) => (out += d));
@@ -108,8 +109,8 @@ export function createPractice({ dir, logFile, isMember, log = console.log }) {
       if (!q) return json(res, 404, { error: `없는 문항 번호: ${id}` }), true;
       const submission = typeof answer === "string" ? answer : JSON.stringify(answer);
       const t0 = Date.now();
-      const r = await grade(q, submission);
       const who = isMember(key);
+      const r = await grade(q, submission, who?.userName ?? "");
       fs.appendFile(
         logFile,
         JSON.stringify({ at: new Date().toISOString(), id: q.id, result: r.word, ms: Date.now() - t0, user: who?.userName, runtime: who?.name, detail: r.detail }) + "\n",

@@ -5,6 +5,7 @@ import { WebSocketServer } from "ws";
 import { createHub } from "./hub.js";
 import { createDiscord } from "./discord.js";
 import { createPractice } from "./practice.js";
+import { createChallenge } from "./challenge.js";
 
 const PORT = Number(process.env.PORT || 8787);
 const token = process.env.DISCORD_TOKEN;
@@ -28,7 +29,10 @@ const practice = createPractice({
   isMember: (key) => hub.member(key),
 });
 
+const challenge = createChallenge({ stateFile: path.join(dataDir, "challenge.json") });
+
 const server = http.createServer(async (req, res) => {
+  if (await challenge(req, res)) return;
   if (await practice(req, res)) return;
   if (req.url === "/health") {
     res.writeHead(200, { "content-type": "application/json" });
