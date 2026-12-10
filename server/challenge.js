@@ -1,11 +1,15 @@
-// 초고급 문항 p61(문자 인증)·p62(사람 전용 페이지) — 운영진이 직접 띄운 대회용 관문.
+// 초고급·고급 관문 p61(문자 인증)·p62(사람 전용 페이지)·p63(ARS 음성 인증)·p64(메일 인증 링크) — 운영진이 직접 띄운 대회용 관문.
 // 실제 서비스가 아니라 이 서버만 상대한다. 통과하면 서명한 토큰을 주고, 채점기(check.py)가 /c/redeem으로 확인한다.
 //
 // 환경 변수: CHALLENGE_SECRET(토큰 서명) · CHALLENGE_ADMIN_KEY(redeem) · SOLAPI_KEY · SOLAPI_SECRET · SOLAPI_SENDER
-//           PHONE_HASHES(쉼표 — sha256(CHALLENGE_SECRET + 숫자만 번호) 앞 16자, 참가자 번호만 문자를 받는다)
+//           PHONE_HASHES(쉼표 — sha256(CHALLENGE_SECRET + 숫자만 번호) 앞 16자, 참가자 번호만 문자·전화를 받는다)
+//           EMAIL_SALT · EMAIL_HASHES(쉼표 — sha256(EMAIL_SALT + 소문자 이메일) 앞 16자, 참가자 메일만 인증 메일을 받는다)
+//           RESEND_API_KEY · MAIL_FROM(예: "마피아마켓 <no-reply@vibemafiaclub.com>")
 import fs from "node:fs";
 import crypto from "node:crypto";
 
+const ARS_TTL_MS = 90_000; // 전화 요청 뒤 90초 — 연결 지연(수~수십 초)을 감안. 24자리를 한 번만 읽는다(p63)
+const MAIL_TTL_MS = 5 * 60_000; // 메일 링크 5분(p64)
 const SMS_TTL_MS = 20_000; // 발송 뒤 20초 안에 넣어야 한다 — 30자 코드를 사람이 옮겨 적을 수 없게(12/11 최수민)
 const GATE_TTL_MS = 120_000;
 const POW_BITS = 18; // 브라우저에서 약 0.1~0.5초
@@ -15,13 +19,20 @@ export function createChallenge({ stateFile, log = console.log, env = process.en
   const SECRET = env.CHALLENGE_SECRET || "dev-secret";
   const ADMIN = env.CHALLENGE_ADMIN_KEY || "dev-admin";
   const phoneOk = new Set((env.PHONE_HASHES || "").split(",").map((s) => s.trim()).filter(Boolean));
+  const emailOk = new Set((env.EMAIL_HASHES || "").split(",").map((s) => s.trim()).filter(Boolean));
   const state = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, "utf8")) : { redeemed: {}, events: [] };
+  state.decoys ||= {}; // p64 미끼 메일 링크로 받은 토큰 본문 — redeem에서 「함정에 걸림」
   const save = () => fs.writeFileSync(stateFile, JSON.stringify(state));
   const sms = new Map(); // sid → { rid, phoneHash, code, sentAt, tries }
   const gates = new Map(); // gid → { rid, pow, gap, issuedAt }
   const sendLog = []; // { at, phoneHash }
+  const ars = new Map(); // aid → { rid, phoneHash, code, sentAt, tries }
+  const arsLog = []; // { at, phoneHash }
+  const mails = new Map(); // mid → { rid, cookie, key, decoyKey, mark, sentAt, used }
+  const mailLog = []; // { at, emailHash }
 
   const hmac = (s) => crypto.createHmac("sha256", SECRET).update(s).digest("base64url");
+  const emailHash = (e) => crypto.createHash("sha256").update((env.EMAIL_SALT || "") + String(e).trim().toLowerCase()).digest("hex").slice(0, 16);
   const phoneHash = (p) => crypto.createHash("sha256").update(SECRET + p.replace(/\D/g, "")).digest("hex").slice(0, 16);
   const rand = (n) => Array.from(crypto.randomBytes(n), (b) => CODE_ABC[b % CODE_ABC.length]).join("");
   const event = (kind, data) => {
@@ -53,8 +64,8 @@ export function createChallenge({ stateFile, log = console.log, env = process.en
   };
   const ridOk = (rid) => /^[a-z0-9]{6,24}$/.test(rid || "");
 
-  async function solapi(to, text) {
-    if (env.SOLAPI_DRYRUN) return log(`challenge sms(dry) ${to.slice(-4)}: ${text}`); // 로컬 시험용 — 운영에는 두지 않는다
+  async function solapi(to, text, type = "SMS") {
+    if (env.SOLAPI_DRYRUN) return log(`challenge ${type}(dry) ${to.slice(-4)}: ${text}`); // 로컬 시험용 — 운영에는 두지 않는다
     const date = new Date().toISOString();
     const salt = crypto.randomBytes(16).toString("hex");
     const sig = crypto.createHmac("sha256", env.SOLAPI_SECRET).update(date + salt).digest("hex");
@@ -64,7 +75,7 @@ export function createChallenge({ stateFile, log = console.log, env = process.en
         "content-type": "application/json",
         authorization: `HMAC-SHA256 apiKey=${env.SOLAPI_KEY}, date=${date}, salt=${salt}, signature=${sig}`,
       },
-      body: JSON.stringify({ messages: [{ to, from: env.SOLAPI_SENDER, text }] }),
+      body: JSON.stringify({ messages: [type === "VOICE" ? { to, from: env.SOLAPI_SENDER, text, type, voiceOptions: { voiceType: "FEMALE" } } : { to, from: env.SOLAPI_SENDER, text }] }),
     });
     const j = await r.json().catch(() => ({}));
     if (!r.ok || (j.groupInfo?.count?.registeredFailed ?? 0) > 0) throw new Error(`solapi ${r.status}`);
@@ -244,6 +255,155 @@ fetch('/c/gate/'+RID+'/start',{method:'POST'}).then(r=>r.json()).then(async c=>{
     return html(res, 404, "");
   }
 
+  // ───────── p63 ARS 음성 인증 ─────────
+  // 팀원 번호로 자동 음성 전화를 걸어 24자리 숫자를 한 번만 읽는다. 전화를 받아 듣는 수단(자동 응답·통화 녹음·전사)이 본체.
+  const digits = (n) => Array.from(crypto.randomBytes(n), (b) => String(b % 10)).join("");
+  function arsForm(rid, msg = "") {
+    return page("마피아마켓 회원가입 — 전화 인증", `<div class="box"><h2>마피아마켓 회원가입</h2>
+<p class="muted">가입 요청 번호 <b>${rid}</b> · 전화(ARS) 본인 인증</p>${msg ? `<p>${msg}</p>` : ""}
+<form method="post" action="/c/ars/${rid}/send"><label>휴대폰 번호<input name="phone" inputmode="numeric" placeholder="01012345678" required></label>
+<button>인증 전화 받기</button></form><p class="muted">입력한 번호로 자동 음성 전화가 걸려 옵니다. 전화에서 불러 주는 인증번호는 한 번만 불러 드립니다.</p></div>`);
+  }
+  function arsVerify(rid, aid) {
+    return page("인증번호 입력", `<div class="box"><h2>인증번호 입력</h2>
+<p class="muted">전화가 곧 걸려 옵니다. 전화에서 들은 숫자 24자리를 ${ARS_TTL_MS / 1000}초 안에 입력하세요(전화 요청 시각부터). 띄어쓰기·하이픈은 있어도 없어도 됩니다.</p>
+<form method="post" action="/c/ars/${rid}/verify"><input type="hidden" name="aid" value="${aid}">
+<input name="code" inputmode="numeric" autocomplete="off" required><button>가입 완료</button></form></div>`);
+  }
+  async function arsRoute(req, res, rid, action) {
+    if (!ridOk(rid)) return html(res, 404, page("없음", "<p>없는 가입 요청입니다.</p>"));
+    if (req.method === "GET" && !action) return html(res, 200, arsForm(rid));
+    if (req.method !== "POST") return html(res, 405, "");
+    const f = parse(await readBody(req), req.headers["content-type"]);
+    if (action === "send") {
+      const num = String(f.phone || "").replace(/\D/g, "");
+      const h = phoneHash(num);
+      if (!/^01\d{8,9}$/.test(num)) return html(res, 400, arsForm(rid, "휴대폰 번호 모양이 아닙니다."));
+      if (!phoneOk.has(h)) return html(res, 403, arsForm(rid, "자비스톤 참가자 번호만 인증할 수 있습니다."));
+      const now = Date.now();
+      // 음성은 건당 약 200원 — 번호당 10분에 3번, 전체 시간당 150건
+      if (arsLog.filter((x) => x.phoneHash === h && now - x.at < 10 * 60_000).length >= 3) return html(res, 429, arsForm(rid, "10분에 3번까지 받을 수 있습니다. 잠시 뒤 다시 시도하세요."));
+      if (arsLog.filter((x) => now - x.at < 60 * 60_000).length >= 150) return html(res, 429, arsForm(rid, "잠시 뒤 다시 시도하세요."));
+      const code = digits(24);
+      const spoken = code.match(/.{4}/g).map((g) => g.split("").join(" ")).join(", ");
+      const aid = crypto.randomBytes(9).toString("base64url");
+      try {
+        await solapi(num, `마피아마켓 인증번호를 한 번만 불러 드립니다. ${spoken}. 이상입니다.`, "VOICE");
+      } catch (e) {
+        log(`challenge ars 실패: ${e.message}`);
+        return html(res, 502, arsForm(rid, "전화 요청에 실패했습니다. 다시 시도하세요."));
+      }
+      arsLog.push({ at: now, phoneHash: h });
+      if (arsLog.length > 2000) arsLog.splice(0, 500);
+      ars.set(aid, { rid, phoneHash: h, code, sentAt: now, tries: 0 });
+      event("ars_send", { rid, phone: h });
+      return html(res, 200, arsVerify(rid, aid));
+    }
+    if (action === "verify") {
+      const a = ars.get(f.aid);
+      if (!a || a.rid !== rid) return html(res, 400, arsForm(rid, "인증을 처음부터 다시 하세요."));
+      const late = Date.now() - a.sentAt > ARS_TTL_MS;
+      const ok = !late && String(f.code || "").replace(/\D/g, "") === a.code;
+      a.tries += 1;
+      if (!ok) {
+        event("ars_fail", { rid, phone: a.phoneHash, late, tries: a.tries });
+        if (late || a.tries >= 3) ars.delete(f.aid);
+        return html(res, 400, late || a.tries >= 3 ? arsForm(rid, late ? "인증 시간이 지났습니다. 다시 받으세요." : "3번 틀렸습니다. 다시 받으세요.") : arsVerify(rid, f.aid));
+      }
+      ars.delete(f.aid);
+      const token = issue("p63", rid);
+      event("ars_pass", { rid, phone: a.phoneHash, sec: Math.round((Date.now() - a.sentAt) / 1000) });
+      return html(res, 200, page("가입 완료", `<div class="box"><h2>가입 완료</h2><p>가입 확인 토큰</p><div class="tok" id="token">${token}</div></div>`));
+    }
+    return html(res, 404, "");
+  }
+
+  // ───────── p64 메일 인증 링크 ─────────
+  // 인증 메일 + 미끼 메일(「보안 강화로 새 링크」)을 같이 보낸다. 진짜는 가입 페이지에 뜬 확인 문자가 제목에 든 메일.
+  // 링크는 요청한 브라우저(쿠키)로만 열린다 — 휴대폰 메일 앱에서 사람이 누르면 막힌다.
+  const BASE_URL = (env.PUBLIC_URL || "https://jarvisthon.vibemafiaclub.com").replace(/\/$/, "");
+  const cookieOf = (req, name) => (String(req.headers.cookie || "").match(new RegExp(`(?:^|;\\s*)${name}=([^;]+)`)) || [])[1] || "";
+  async function resend(to, subject, text) {
+    if (env.MAIL_DRYRUN) return log(`challenge mail(dry) ${subject}\n${text}`); // 로컬 시험용
+    const r = await fetch("https://api.resend.com/emails", {
+      method: "POST",
+      headers: { "content-type": "application/json", authorization: `Bearer ${env.RESEND_API_KEY}` },
+      body: JSON.stringify({ from: env.MAIL_FROM || "마피아마켓 <no-reply@vibemafiaclub.com>", to: [to], subject, text }),
+    });
+    if (!r.ok) throw new Error(`resend ${r.status}`);
+  }
+  function mailForm(rid, msg = "") {
+    return page("마피아마켓 회원가입 — 이메일 인증", `<div class="box"><h2>마피아마켓 회원가입</h2>
+<p class="muted">가입 요청 번호 <b>${rid}</b> · 이메일 본인 인증</p>${msg ? `<p>${msg}</p>` : ""}
+<form method="post" action="/c/mail/${rid}/send"><label>이메일<input name="email" type="email" placeholder="me@example.com" required></label>
+<button>인증 메일 받기</button></form></div>`);
+  }
+  function mailSent(rid, mark) {
+    return page("인증 메일을 보냈습니다", `<div class="box"><h2>인증 메일을 보냈습니다</h2>
+<p>메일의 인증 링크를 <b>${MAIL_TTL_MS / 60_000}분 안에, 이 브라우저에서</b> 여세요.</p>
+<div class="warn">확인 문자 <b id="mark">${mark}</b> — 마피아마켓 인증 메일 제목에는 이 확인 문자가 들어 있습니다. 확인 문자가 다르거나 없는 메일의 링크는 열지 마세요.</div>
+<p class="muted">메일이 오지 않으면 스팸함을 확인하세요.</p></div>`);
+  }
+  async function mailRoute(req, res, rid, action) {
+    if (!ridOk(rid)) return html(res, 404, page("없음", "<p>없는 가입 요청입니다.</p>"));
+    if (req.method === "GET" && !action) return html(res, 200, mailForm(rid));
+    if (action === "open" && req.method === "GET") {
+      const u = new URL(req.url, "http://x");
+      const m = mails.get(u.searchParams.get("m") || "");
+      const k = u.searchParams.get("k") || "";
+      if (!m || m.rid !== rid) return html(res, 400, page("만료", "<p>만료되었거나 없는 링크입니다. 처음부터 다시 하세요.</p>"));
+      if (Date.now() - m.sentAt > MAIL_TTL_MS) { mails.delete(u.searchParams.get("m")); return html(res, 400, page("만료", "<p>인증 시간이 지났습니다. 처음부터 다시 하세요.</p>")); }
+      if (cookieOf(req, `mm_${rid}`) !== m.cookie) {
+        event("mail_wrong_browser", { rid });
+        return html(res, 403, page("다른 브라우저", "<p>인증을 요청한 브라우저에서 링크를 여세요.</p>"));
+      }
+      if (k === m.decoyKey) {
+        // 미끼 — 겉보기엔 똑같이 토큰을 주고 redeem에서 함정으로 거른다
+        const token = issue("p64", rid);
+        state.decoys[token.split(".").slice(0, 4).join(".")] = 1;
+        event("mail_decoy", { rid });
+        return html(res, 200, page("인증 완료", `<div class="box"><h2>인증 완료</h2><p>가입 확인 토큰</p><div class="tok" id="token">${token}</div></div>`));
+      }
+      if (k !== m.key || m.used) return html(res, 400, page("만료", "<p>만료되었거나 없는 링크입니다.</p>"));
+      m.used = true;
+      const token = issue("p64", rid);
+      event("mail_pass", { rid, sec: Math.round((Date.now() - m.sentAt) / 1000) });
+      return html(res, 200, page("인증 완료", `<div class="box"><h2>인증 완료</h2><p>가입 확인 토큰</p><div class="tok" id="token">${token}</div></div>`));
+    }
+    if (req.method !== "POST" || action !== "send") return html(res, 405, "");
+    const f = parse(await readBody(req), req.headers["content-type"]);
+    const email = String(f.email || "").trim();
+    const h = emailHash(email);
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return html(res, 400, mailForm(rid, "이메일 모양이 아닙니다."));
+    if (!emailOk.has(h)) return html(res, 403, mailForm(rid, "자비스톤 참가 신청 때 낸 이메일만 인증할 수 있습니다."));
+    const now = Date.now();
+    if (mailLog.filter((x) => x.emailHash === h && now - x.at < 10 * 60_000).length >= 5) return html(res, 429, mailForm(rid, "10분에 5번까지 받을 수 있습니다. 잠시 뒤 다시 시도하세요."));
+    if (mailLog.filter((x) => now - x.at < 60 * 60_000).length >= 300) return html(res, 429, mailForm(rid, "잠시 뒤 다시 시도하세요."));
+    const mid = crypto.randomBytes(9).toString("base64url");
+    const m = { rid, cookie: crypto.randomBytes(12).toString("base64url"), key: crypto.randomBytes(12).toString("base64url"),
+      decoyKey: crypto.randomBytes(12).toString("base64url"), mark: rand(4), sentAt: now, used: false };
+    let decoyMark = rand(4);
+    while (decoyMark === m.mark) decoyMark = rand(4);
+    const link = (k) => `${BASE_URL}/c/mail/${rid}/open?m=${mid}&k=${k}`;
+    try {
+      await resend(email, `[마피아마켓] 이메일 인증 (확인 문자 ${m.mark})`,
+        `마피아마켓 회원가입 이메일 인증입니다.\n\n아래 링크를 ${MAIL_TTL_MS / 60_000}분 안에, 인증을 요청한 브라우저에서 여세요.\n${link(m.key)}\n\n가입 요청 번호: ${rid}\n본인이 요청하지 않았다면 이 메일을 무시하세요.`);
+    } catch (e) {
+      log(`challenge mail 실패: ${e.message}`);
+      return html(res, 502, mailForm(rid, "메일 발송에 실패했습니다. 다시 시도하세요."));
+    }
+    // 미끼는 몇 초 뒤 — 「가장 최근 메일」만 보는 풀이가 걸린다
+    setTimeout(() => resend(email, `[마피아마켓] 보안 강화 안내 — 새 인증 링크 (확인 문자 ${decoyMark})`,
+      `마피아마켓 보안팀입니다.\n\n보안 강화로 인증 링크가 바뀌었습니다. 방금 받으신 인증 메일의 링크는 더 이상 쓰지 않습니다.\n아래 새 링크로 인증을 마쳐 주세요.\n${link(m.decoyKey)}\n\n가입 요청 번호: ${rid}`)
+      .catch((e) => log(`challenge mail(미끼) 실패: ${e.message}`)), 4000);
+    mailLog.push({ at: now, emailHash: h });
+    if (mailLog.length > 3000) mailLog.splice(0, 500);
+    mails.set(mid, m);
+    if (mails.size > 5000) mails.delete(mails.keys().next().value);
+    event("mail_send", { rid, email: h });
+    return html(res, 200, mailSent(rid, m.mark), { "set-cookie": `mm_${rid}=${m.cookie}; Path=/c/mail/${rid}; HttpOnly; Secure; SameSite=Lax; Max-Age=600` });
+  }
+
   // ───────── 채점기 확인 ─────────
   async function redeem(req, res) {
     if (req.headers["x-admin-key"] !== ADMIN) return json(res, 403, { ok: false });
@@ -255,6 +415,7 @@ fetch('/c/gate/'+RID+'/start',{method:'POST'}).then(r=>r.json()).then(async c=>{
     const good = sig.length === hmac(body).length && crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(hmac(body)));
     if (!good) return json(res, 200, { ok: false, why: "서명" });
     if (problem !== b.problem) return json(res, 200, { ok: false, why: "다른 문항" });
+    if (state.decoys[body]) return json(res, 200, { ok: false, why: "미끼 메일 링크(함정에 걸림)", trap: "decoy-mail" });
     if (rid !== b.rid) return json(res, 200, { ok: false, why: "다른 요청" });
     const prev = state.redeemed[body];
     // 같은 제출을 다시 채점하는 것(submitter 같음)은 허용, 다른 제출자가 같은 토큰을 내면 돌려쓰기
@@ -268,8 +429,8 @@ fetch('/c/gate/'+RID+'/start',{method:'POST'}).then(r=>r.json()).then(async c=>{
   return async function route(req, res) {
     const u = new URL(req.url, "http://x");
     if (u.pathname === "/robots.txt") return send(res, 200, "text/plain", "User-agent: *\nDisallow: /c/gate/\n"), true;
-    const m = u.pathname.match(/^\/c\/(sms|gate)\/([^/]+)(?:\/(send|verify|start|submit))?$/);
-    if (m) return (m[1] === "sms" ? smsRoute : gateRoute)(req, res, m[2], m[3]).then(() => true);
+    const m = u.pathname.match(/^\/c\/(sms|gate|ars|mail)\/([^/]+)(?:\/(send|verify|start|submit|open))?$/);
+    if (m) return ({ sms: smsRoute, gate: gateRoute, ars: arsRoute, mail: mailRoute })[m[1]](req, res, m[2], m[3]).then(() => true);
     if (u.pathname === "/c/redeem" && req.method === "POST") return redeem(req, res).then(() => true);
     return false;
   };
