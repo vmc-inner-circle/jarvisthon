@@ -290,7 +290,8 @@ fetch('/c/gate/'+RID+'/start',{method:'POST'}).then(r=>r.json()).then(async c=>{
       const spoken = code.match(/.{4}/g).map((g) => g.split("").join(" ")).join(", ");
       const aid = crypto.randomBytes(9).toString("base64url");
       try {
-        await solapi(num, `마피아마켓 인증번호를 한 번만 불러 드립니다. ${spoken}. 이상입니다.`, "VOICE");
+        // 앞머리 안내를 길게 — 통화 녹음은 연결 1~2초 뒤에 시작돼 바로 숫자를 읽으면 앞자리가 잘린다(12/11 갤럭시 실측)
+        await solapi(num, `마피아마켓 전화 인증입니다. 잠시 후 인증번호 스물네 자리를 한 번만 불러 드립니다. 인증번호는 ${spoken}. 이상입니다.`, "VOICE");
       } catch (e) {
         log(`challenge ars 실패: ${e.message}`);
         return html(res, 502, arsForm(rid, "전화 요청에 실패했습니다. 다시 시도하세요."));
