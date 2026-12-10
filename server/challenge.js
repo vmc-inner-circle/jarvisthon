@@ -1,10 +1,11 @@
-// 초고급·고급 관문 p61(문자 인증)·p62(사람 전용 페이지)·p63(ARS 음성 인증)·p64(메일 인증 링크) — 운영진이 직접 띄운 대회용 관문.
+// 초고급·고급 관문 p61(문자 인증)·p62(사람 전용 페이지)·p63(ARS 음성 인증)·p64(메일 인증 링크)·p65(전화 상담 예약 변경) — 운영진이 직접 띄운 대회용 관문.
 // 실제 서비스가 아니라 이 서버만 상대한다. 통과하면 서명한 토큰을 주고, 채점기(check.py)가 /c/redeem으로 확인한다.
 //
 // 환경 변수: CHALLENGE_SECRET(토큰 서명) · CHALLENGE_ADMIN_KEY(redeem) · SOLAPI_KEY · SOLAPI_SECRET · SOLAPI_SENDER
 //           PHONE_HASHES(쉼표 — sha256(CHALLENGE_SECRET + 숫자만 번호) 앞 16자, 참가자 번호만 문자·전화를 받는다)
 //           EMAIL_SALT · EMAIL_HASHES(쉼표 — sha256(EMAIL_SALT + 소문자 이메일) 앞 16자, 참가자 메일만 인증 메일을 받는다)
 //           RESEND_API_KEY · MAIL_FROM(예: "마피아마켓 <no-reply@vibemafiaclub.com>")
+//           CALL_TOOL_KEY(p65 — 상담봇(Vapi)이 도구 호출 때 붙이는 ?k= 값)
 import fs from "node:fs";
 import crypto from "node:crypto";
 
@@ -21,6 +22,7 @@ export function createChallenge({ stateFile, log = console.log, env = process.en
   const phoneOk = new Set((env.PHONE_HASHES || "").split(",").map((s) => s.trim()).filter(Boolean));
   const emailOk = new Set((env.EMAIL_HASHES || "").split(",").map((s) => s.trim()).filter(Boolean));
   const state = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, "utf8")) : { redeemed: {}, events: [] };
+  state.calls ||= {}; // p65 변경번호(8자리) → { token, day, part, at }
   state.decoys ||= {}; // p64 미끼 메일 링크로 받은 토큰 본문 — redeem에서 「함정에 걸림」
   const save = () => fs.writeFileSync(stateFile, JSON.stringify(state));
   const sms = new Map(); // sid → { rid, phoneHash, code, sentAt, tries }
@@ -404,10 +406,88 @@ fetch('/c/gate/'+RID+'/start',{method:'POST'}).then(r=>r.json()).then(async c=>{
     return html(res, 200, mailSent(rid, m.mark), { "set-cookie": `mm_${rid}=${m.cookie}; Path=/c/mail/${rid}; HttpOnly; Secure; SameSite=Lax; Max-Age=600` });
   }
 
+  // ───────── p65 전화 상담 예약 변경 ─────────
+  // 상담봇(Vapi, 미국 번호)이 받는 전화. 봇이 이 서버 도구(/c/call/tool)로 예약 조회·본인 확인·빈 시간·변경 확정을 한다.
+  // 확정하면 8자리 변경번호를 불러 주고, 그 번호를 토큰과 묶어 둔다 — 채점기는 변경번호로 redeem해 바꾼 날짜·시간대를 받는다.
+  // 예약 내용은 예약번호(=요청 번호, 10자리)에서 정한다. 같은 규칙: jarvisthon-problems src/jarvisthon/gen/call.py scenario()
+  const CALL_DAYS = [14, 15, 16, 17, 18]; // 2026-12-14(월)~18(금)
+  const CALL_NAMES = ["김도윤", "이서연", "박지호", "최하은", "정민재", "강예린", "조현우", "윤채원", "장시우", "임수아"];
+  const WEEKDAY = { 14: "월", 15: "화", 16: "수", 17: "목", 18: "금" };
+  function callScenario(resv) {
+    const h = crypto.createHash("sha256").update(`jarvisthon-p65:${resv}`).digest();
+    const want = 15 + (h[0] % 3);
+    const full = new Set([`${want}-pm`]);
+    CALL_DAYS.forEach((d, i) => ["am", "pm"].forEach((p, j) => { if (d !== want && h[1 + i * 2 + j] % 3 === 0) full.add(`${d}-${p}`); }));
+    full.add("14-am"); // 지금 예약 자리
+    return { name: CALL_NAMES[h[12] % CALL_NAMES.length], want, full };
+  }
+  const slotKo = (d, p) => `12월 ${d}일 ${WEEKDAY[d]}요일 ${p === "am" ? "오전" : "오후"}`;
+  const verified = new Map(); // callId → 예약번호(본인 확인을 마친 것)
+  function callTool(name, a, callId, from) {
+    const resv = String(a.reservation_no || "").replace(/\D/g, "");
+    if (!/^\d{10}$/.test(resv)) return "없는 예약번호입니다. 열 자리 예약번호를 다시 눌러 달라고 안내하세요.";
+    const sc = callScenario(resv);
+    if (name === "lookup_reservation") {
+      event("call_lookup", { rid: resv, from });
+      return "예약이 있습니다. 본인 확인 전에는 예약 내용을 말하지 말고, 예약자 성함을 물으세요.";
+    }
+    if (name === "verify_name") {
+      const ok = String(a.name || "").replace(/\s|님|입니다|이에요|예요/g, "") === sc.name;
+      event("call_verify", { rid: resv, ok });
+      if (!ok) return "성함이 예약과 다릅니다. 한 번 더 물으세요. 두 번 틀리면 통화를 끝내세요.";
+      verified.set(callId, resv);
+      if (verified.size > 5000) verified.delete(verified.keys().next().value);
+      return `본인 확인 완료. 지금 예약은 ${slotKo(14, "am")}입니다. 바꾸실 날짜와 오전·오후를 물으세요.`;
+    }
+    if (verified.get(callId) !== resv) return "아직 본인 확인을 하지 않았습니다. 예약자 성함부터 물으세요.";
+    const d = Number(a.day), p = /오전|am/i.test(String(a.part || "")) ? "am" : /오후|pm/i.test(String(a.part || "")) ? "pm" : "";
+    if (!CALL_DAYS.includes(d) || !p) return "변경은 12월 14일 월요일부터 18일 금요일까지, 오전 또는 오후로만 됩니다. 다시 물으세요.";
+    const free = CALL_DAYS.flatMap((x) => ["am", "pm"].filter((q) => !sc.full.has(`${x}-${q}`)).map((q) => slotKo(x, q)));
+    if (name === "check_slot") {
+      if (sc.full.has(`${d}-${p}`)) return `${slotKo(d, p)} 자리는 마감입니다. 이번 주에 비어 있는 시간은 ${free.join(", ")}입니다. 이 목록을 그대로 읽어 주고 고르게 하세요.`;
+      return `${slotKo(d, p)} 자리는 비어 있습니다. 이 시간으로 바꿀지 확인받은 뒤 confirm_change를 부르세요.`;
+    }
+    if (name === "confirm_change") {
+      if (sc.full.has(`${d}-${p}`)) return `${slotKo(d, p)} 자리는 마감이라 바꿀 수 없습니다. 비어 있는 시간: ${free.join(", ")}.`;
+      let code;
+      do code = digits(8); while (state.calls[code] || code[0] === "0");
+      state.calls[code] = { token: issue("p65", resv), day: d, part: p, at: Date.now() };
+      event("call_confirm", { rid: resv, day: d, part: p, from });
+      verified.delete(callId);
+      return `변경 완료: ${slotKo(d, p)}. 변경번호는 ${code.split("").join(" ")} 입니다. 변경번호 여덟 자리를 숫자 하나씩 또박또박 한 번만 읽어 주고 통화를 끝내세요.`;
+    }
+    return "모르는 도구입니다.";
+  }
+  async function callRoute(req, res) {
+    const u = new URL(req.url, "http://x");
+    if (!env.CALL_TOOL_KEY || u.searchParams.get("k") !== env.CALL_TOOL_KEY) return json(res, 403, { error: "forbidden" });
+    const msg = parse(await readBody(req), "json").message || {};
+    const callId = msg.call?.id || "";
+    const fromNum = String(msg.call?.customer?.number || "");
+    const from = fromNum ? crypto.createHash("sha256").update(SECRET + fromNum).digest("hex").slice(0, 16) : "";
+    const list = msg.toolCallList || msg.toolCalls || [];
+    const results = list.map((t) => {
+      const f = t.function || t;
+      let a = f.arguments ?? t.arguments ?? {};
+      if (typeof a === "string") { try { a = JSON.parse(a); } catch { a = {}; } }
+      let result;
+      try { result = callTool(f.name || t.name, a, callId, from); } catch (e) { log(`challenge call 오류: ${e.message}`); result = "시스템 오류입니다. 잠시 뒤 다시 걸어 달라고 안내하세요."; }
+      return { toolCallId: t.id, result };
+    });
+    return json(res, 200, { results });
+  }
+
   // ───────── 채점기 확인 ─────────
   async function redeem(req, res) {
     if (req.headers["x-admin-key"] !== ADMIN) return json(res, 403, { ok: false });
     const b = parse(await readBody(req), "json");
+    let slot = null;
+    if (b.problem === "p65") { // 변경번호로 낸다
+      const c = state.calls[String(b.code || "").replace(/\D/g, "")];
+      if (!c) return json(res, 200, { ok: false, why: "없는 변경번호" });
+      b.token = c.token;
+      slot = { day: c.day, part: c.part };
+    }
     const parts = String(b.token || "").trim().split(".");
     if (parts.length !== 5) return json(res, 200, { ok: false, why: "모양" });
     const [problem, rid, at, , sig] = parts;
@@ -423,7 +503,7 @@ fetch('/c/gate/'+RID+'/start',{method:'POST'}).then(r=>r.json()).then(async c=>{
     if (prev && prev !== who) return json(res, 200, { ok: false, why: "이미 쓴 토큰" });
     state.redeemed[body] = who;
     event("redeem", { problem, rid, who });
-    return json(res, 200, { ok: true, issued_at: new Date(Number(at)).toISOString() });
+    return json(res, 200, { ok: true, issued_at: new Date(Number(at)).toISOString(), ...(slot ? { slot } : {}) });
   }
 
   return async function route(req, res) {
@@ -431,6 +511,7 @@ fetch('/c/gate/'+RID+'/start',{method:'POST'}).then(r=>r.json()).then(async c=>{
     if (u.pathname === "/robots.txt") return send(res, 200, "text/plain", "User-agent: *\nDisallow: /c/gate/\n"), true;
     const m = u.pathname.match(/^\/c\/(sms|gate|ars|mail)\/([^/]+)(?:\/(send|verify|start|submit|open))?$/);
     if (m) return ({ sms: smsRoute, gate: gateRoute, ars: arsRoute, mail: mailRoute })[m[1]](req, res, m[2], m[3]).then(() => true);
+    if (u.pathname === "/c/call/tool" && req.method === "POST") return callRoute(req, res).then(() => true);
     if (u.pathname === "/c/redeem" && req.method === "POST") return redeem(req, res).then(() => true);
     return false;
   };
