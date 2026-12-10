@@ -9,6 +9,9 @@ COPY *.js ./
 # 연습 채점 묶음(build-problems.py로 만든다, git에는 없다). 채점기 의존성을 미리 받아 둔다
 COPY problems ./problems
 RUN for f in problems/judge.py problems/*/check.py; do uv run -q "$f" --help >/dev/null 2>&1 || true; done
+# 서버형 문항 서버(problems/*/server/serve.sh)가 쓰는 Pillow를 미리 받아 둔다
+RUN uv run -q --no-project --python 3.11 --with 'pillow>=11' python -c "import PIL"
+COPY start.sh ./
 ENV PORT=8080 STATE_FILE=/data/state.json PROBLEMS_DIR=/app/problems
 EXPOSE 8080
-CMD ["node", "index.js"]
+CMD ["sh", "start.sh"]
