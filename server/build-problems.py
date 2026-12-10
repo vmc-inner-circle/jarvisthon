@@ -3,10 +3,10 @@
 # ///
 """문항 원본 폴더 → 서버에 넣을 연습 묶음(server/problems/).
 
-  uv run server/build-problems.py <문항 원본 폴더> [--only p01,p03]
+  uv run server/build-problems.py <문항 원본 폴더> [--only p01,p03]   (문항 원본 레포 뿌리 또는 그 problems/)
 
 문항마다 넣는 것: 참가자 지문(운영진 메모 줄 `---` 아래는 뺀다) · meta.json · 연습 입력 · 연습 정답 ·
-채점에 필요한 코드(check.py 또는 공용 judge.py, judge_common.py, 공용 묶음 _scm·_receipt).
+채점에 필요한 코드(check.py 또는 공용 judge.py, judge_common.py, 공용 코드 shared/ — 옛 구조는 _scm·_receipt).
 본 채점 한 벌(final/)과 모범 풀이(solution/)는 넣지 않는다.
 연습 = practice/ 폴더, 없으면 gen.py seed 0(REQUIREMENTS §2).
 """
@@ -20,6 +20,8 @@ import tempfile
 from pathlib import Path
 
 src = Path(sys.argv[1]).resolve()
+if (src / "problems").is_dir():  # 문항 원본 레포가 문항·공용 재료·채점 키트를 problems/ 아래에 둔다(옛 구조 — 뿌리에 바로 — 도 그대로 된다)
+    src = src / "problems"
 only = None
 if "--only" in sys.argv:
     only = set(sys.argv[sys.argv.index("--only") + 1].split(","))
@@ -29,7 +31,7 @@ out.mkdir()
 
 for f in ("judge.py", "judge_common.py"):
     shutil.copy(src / f, out / f)
-for d in src.glob("_*"):
+for d in [*src.glob("_*"), src / "shared"]:  # 공용 코드 — 옛 구조는 _scm·_receipt …, 새 구조는 shared/ 하나
     if d.is_dir() and not d.name.startswith("__"):
         shutil.copytree(d, out / d.name, ignore=shutil.ignore_patterns("__pycache__"))
 
