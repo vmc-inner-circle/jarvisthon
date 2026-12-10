@@ -6,22 +6,28 @@
   uv run server/build-problems.py <문항 원본 폴더> [--only p01,p03]   (문항 원본 레포 뿌리 또는 그 problems/)
 
 문항마다 넣는 것: 참가자 지문(운영진 메모 줄 `---` 아래는 뺀다) · meta.json · 연습 입력 · 연습 정답 ·
-채점에 필요한 코드(check.py 또는 공용 judge.py, judge_common.py, 공용 코드 shared/ — 옛 구조는 _scm·_receipt).
+채점에 필요한 코드(check.py 또는 공용 judge.py + 채점 키트 jarvisthon/judge/ — 옛 구조는 judge_common.py·shared/·_scm …).
 본 채점 한 벌(final/)과 모범 풀이(solution/)는 넣지 않는다.
 연습 = practice/ 폴더, 없으면 gen.py seed 0(REQUIREMENTS §2).
 """
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import subprocess
 import sys
 import tempfile
 from pathlib import Path
 
-src = Path(sys.argv[1]).resolve()
-if (src / "problems").is_dir():  # 문항 원본 레포가 문항·공용 재료·채점 키트를 problems/ 아래에 둔다(옛 구조 — 뿌리에 바로 — 도 그대로 된다)
-    src = src / "problems"
+arg = Path(sys.argv[1]).resolve()
+if (arg / "problems").is_dir():  # 문항 원본 레포 뿌리 — 문항은 problems/ 아래
+    root, src = arg, arg / "problems"
+elif arg.name == "problems" and (arg.parent / "pyproject.toml").is_file():  # problems/ 를 바로 준 경우
+    root, src = arg.parent, arg
+else:  # 옛 구조 — 문항이 뿌리에 바로
+    root, src = arg, arg
+kit = root / "src" / "jarvisthon" / "judge"  # 새 구조: 문항이 아닌 코드는 src/jarvisthon/, 서버에는 채점 키트(judge/)만 보낸다
 only = None
 if "--only" in sys.argv:
     only = set(sys.argv[sys.argv.index("--only") + 1].split(","))
@@ -29,11 +35,18 @@ out = Path(__file__).resolve().parent / "problems"
 shutil.rmtree(out, ignore_errors=True)
 out.mkdir()
 
-for f in ("judge.py", "judge_common.py"):
-    shutil.copy(src / f, out / f)
-for d in [*src.glob("_*"), src / "shared"]:  # 공용 코드 — 옛 구조는 _scm·_receipt …, 새 구조는 shared/ 하나
-    if d.is_dir() and not d.name.startswith("__"):
-        shutil.copytree(d, out / d.name, ignore=shutil.ignore_patterns("__pycache__"))
+if kit.is_dir():  # out/judge.py(서버가 부르는 자리) + out/jarvisthon/judge/ — check.py·judge.py가 out/을 path에 넣어 찾는다
+    shutil.copy(kit / "judge.py", out / "judge.py")
+    (out / "jarvisthon").mkdir()
+    (out / "jarvisthon" / "__init__.py").write_text("", encoding="utf-8")
+    shutil.copytree(kit, out / "jarvisthon" / "judge", ignore=shutil.ignore_patterns("__pycache__"))
+else:  # 옛 구조 — judge.py·judge_common.py + 공용 코드(_scm·_receipt … 또는 shared/)
+    for f in ("judge.py", "judge_common.py"):
+        shutil.copy(src / f, out / f)
+    for d in [*src.glob("_*"), src / "shared"]:
+        if d.is_dir() and not d.name.startswith("__"):
+            shutil.copytree(d, out / d.name, ignore=shutil.ignore_patterns("__pycache__"))
+env = os.environ | ({"PYTHONPATH": os.pathsep.join(x for x in [str(root / "src"), os.environ.get("PYTHONPATH", "")] if x)} if kit.is_dir() else {})
 
 index = []
 for p in sorted(src.glob("p[0-9]*-*")):
@@ -61,7 +74,8 @@ for p in sorted(src.glob("p[0-9]*-*")):
         shutil.copy(p / "practice" / "answer.json", dst / "answer.json")
     elif (p / "gen.py").exists():
         with tempfile.TemporaryDirectory() as tmp:
-            r = subprocess.run(["uv", "run", "-q", str(p / "gen.py"), "--seed", "0", "--out", tmp], capture_output=True, text=True)
+            r = subprocess.run(["uv", "run", "-q", "--all-extras", "--project", str(root), str(p / "gen.py"), "--seed", "0", "--out", tmp],
+                               capture_output=True, text=True, env=env)  # 문항 레포 의존성(옵션 포함 — p24 ortools 등) · 새 구조는 src/를 PYTHONPATH로
             if r.returncode:
                 sys.exit(f"{p.name} gen 실패: {r.stderr[-500:]}")
             shutil.copytree(Path(tmp) / "public", dst / "input")
