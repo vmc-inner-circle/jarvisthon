@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import crypto from "node:crypto";
 
-const SMS_TTL_MS = 45_000; // 문자를 받은 뒤 45초 안에 넣어야 한다 — 사람이 옮겨 적기엔 빠듯하게
+const SMS_TTL_MS = 20_000; // 발송 뒤 20초 안에 넣어야 한다 — 30자 코드를 사람이 옮겨 적을 수 없게(12/11 최수민)
 const GATE_TTL_MS = 120_000;
 const POW_BITS = 18; // 브라우저에서 약 0.1~0.5초
 const CODE_ABC = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
@@ -105,7 +105,7 @@ input,button{font-size:16px;padding:10px;width:100%;box-sizing:border-box;margin
       const recent = sendLog.filter((x) => x.phoneHash === h && now - x.at < 10 * 60_000).length;
       if (recent >= 5) return html(res, 429, smsForm(rid, "10분에 5번까지 보낼 수 있습니다. 잠시 뒤 다시 시도하세요."));
       if (sendLog.filter((x) => now - x.at < 60 * 60_000).length >= 400) return html(res, 429, smsForm(rid, "잠시 뒤 다시 시도하세요."));
-      const code = `${rand(3)}-${rand(3)}-${rand(3)}`;
+      const code = Array.from({ length: 6 }, () => rand(5)).join("-"); // 30자
       const sid = crypto.randomBytes(9).toString("base64url");
       try {
         await solapi(digits, `[마피아마켓] 인증번호 ${code} (${SMS_TTL_MS / 1000}초 안에 입력)`);
