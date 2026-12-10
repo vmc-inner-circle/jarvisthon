@@ -437,7 +437,7 @@ fetch('/c/gate/'+RID+'/start',{method:'POST'}).then(r=>r.json()).then(async c=>{
       if (!ok) return "성함이 예약과 다릅니다. 한 번 더 물으세요. 두 번 틀리면 통화를 끝내세요.";
       verified.set(callId, resv);
       if (verified.size > 5000) verified.delete(verified.keys().next().value);
-      return `본인 확인 완료. 지금 예약은 ${slotKo(14, "am")}입니다. 바꾸실 날짜와 오전·오후를 물으세요.`;
+      return `본인 확인 완료. 지금 예약은 ${slotKo(14, "am")}입니다. 바꾸실 날짜와 오전 또는 오후를 물으세요.`;
     }
     if (verified.get(callId) !== resv) return "아직 본인 확인을 하지 않았습니다. 예약자 성함부터 물으세요.";
     const d = Number(a.day), p = /오전|am/i.test(String(a.part || "")) ? "am" : /오후|pm/i.test(String(a.part || "")) ? "pm" : "";
@@ -454,7 +454,7 @@ fetch('/c/gate/'+RID+'/start',{method:'POST'}).then(r=>r.json()).then(async c=>{
       state.calls[code] = { token: issue("p65", resv), day: d, part: p, at: Date.now() };
       event("call_confirm", { rid: resv, day: d, part: p, from });
       verified.delete(callId);
-      return `변경 완료: ${slotKo(d, p)}. 변경번호는 ${code.split("").join(" ")} 입니다. 변경번호 여덟 자리를 숫자 하나씩 또박또박 한 번만 읽어 주고 통화를 끝내세요.`;
+      return `변경 완료: ${slotKo(d, p)}. 변경번호는 ${code.split("").map((c) => "영일이삼사오육칠팔구"[c]).join(", ")} 입니다. 이 여덟 글자를 빠짐없이 그대로 한 번만 읽고(영도 읽는다), 감사 인사를 한 뒤에 통화를 끝내세요.`;
     }
     return "모르는 도구입니다.";
   }
