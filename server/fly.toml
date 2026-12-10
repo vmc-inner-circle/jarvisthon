@@ -30,6 +30,31 @@ primary_region = "nrt"
     method = "GET"
     path = "/health"
 
+# 서버형 문항 서버 — https://jarvisthon.vibemafiaclub.com:8031/ (problems/*/server/serve.sh)
+[[services]]
+  internal_port = 8031
+  protocol = "tcp"
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[services.ports]]
+    port = 8031
+    handlers = ["tls", "http"]
+
+# 서버형 문항 서버 — https://jarvisthon.vibemafiaclub.com:8032/ (problems/*/server/serve.sh)
+[[services]]
+  internal_port = 8032
+  protocol = "tcp"
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[services.ports]]
+    port = 8032
+    handlers = ["tls", "http"]
+
 [[vm]]
   size = "shared-cpu-1x"
-  memory = "512mb"
+  # 서버형 문항 서버 2개(파이썬)를 같이 띄운다
+  memory = "1gb"
