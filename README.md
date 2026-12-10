@@ -67,7 +67,7 @@ DISCORD_TOKEN=… ALLOWED_GUILDS=<서버ID> STATE_FILE=./state.json node index.j
 - 봇 권한: 메시지 읽기·보내기, **웹훅 관리**(에이전트 이름·사진을 웹훅으로 보인다). 개발자 포털에서 **Message Content Intent**를 켠다
 - 진행 상황은 웹훅 메시지 하나를 1.5초마다 고쳐 쓴다(채널 전송 한도)
 - `state.json`: 런타임 키 ↔ 디스코드 사용자 연결
-- **초고급 관문**(`server/challenge.js`, 문항 p61·p62): `/c/sms/<요청번호>`(SOLAPI 실제 문자 인증) · `/c/gate/<요청번호>`(「에이전트 접근 금지」 확인 페이지 + 봇 탐지) · `/c/redeem`(채점기 전용, `x-admin-key`). 기록 `/data/challenge.json`. secrets: `CHALLENGE_SECRET` · `CHALLENGE_ADMIN_KEY`(채점 엔진의 `JARVISTHON_CHALLENGE_ADMIN`과 같은 값) · `SOLAPI_KEY` · `SOLAPI_SECRET` · `SOLAPI_SENDER` · `PHONE_HASHES`(참가자 번호 해시 — sha256(CHALLENGE_SECRET+숫자 번호) 앞 16자, 쉼표). 로컬 시험은 `SOLAPI_DRYRUN=1`(문자 대신 로그)
+- **인증 관문**(`server/challenge.js`, 문항 p61·p62·p63·p64): `/c/sms/<요청번호>`(SOLAPI 실제 문자 인증) · `/c/gate/<요청번호>`(「에이전트 접근 금지」 확인 페이지 + 봇 탐지) · `/c/ars/<요청번호>`(SOLAPI 음성 전화로 24자리 — 건당 약 200원, 발신번호와 같은 번호로는 못 받음) · `/c/mail/<요청번호>`(Resend 인증 메일 + 4초 뒤 미끼 메일, 링크는 요청한 브라우저 쿠키로만) · `/c/redeem`(채점기 전용, `x-admin-key`). 기록 `/data/challenge.json`. secrets: `CHALLENGE_SECRET` · `CHALLENGE_ADMIN_KEY`(채점 엔진의 `JARVISTHON_CHALLENGE_ADMIN`과 같은 값) · `SOLAPI_KEY` · `SOLAPI_SECRET` · `SOLAPI_SENDER` · `PHONE_HASHES`(참가자 번호 해시 — sha256(CHALLENGE_SECRET+숫자 번호) 앞 16자, 쉼표). `EMAIL_SALT` · `EMAIL_HASHES`(참가자 이메일 해시 — sha256(EMAIL_SALT+소문자 이메일) 앞 16자, 쉼표) · `RESEND_API_KEY` · `MAIL_FROM`. 로컬 시험은 `SOLAPI_DRYRUN=1` · `MAIL_DRYRUN=1`(발송 대신 로그)
 
 ## 시험
 
