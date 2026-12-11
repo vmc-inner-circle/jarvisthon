@@ -7,8 +7,10 @@
 
 문항마다 넣는 것: 참가자 지문(운영진 메모 줄 `---` 아래는 뺀다) · meta.json · 연습 입력 · 연습 정답 ·
 채점에 필요한 코드(check.py 또는 공용 judge.py + 채점 키트 jarvisthon/judge/ — 옛 구조는 judge_common.py·shared/·_scm …).
-본 채점 한 벌(final/)과 모범 풀이(solution/)는 넣지 않는다.
-연습 = practice/ 폴더, 없으면 gen.py seed 0(REQUIREMENTS §2).
+본 채점 한 벌(final/)·풀이·references/는 넣지 않는다.
+문항 원본 구조(12/11~, skill 자리 나눔): requirement.md · meta.json · practice/ · scripts/{gen,check,solve…}.py · references/ · assets/.
+옛 구조(prompt.md · 맨 위 gen.py·check.py · solution/)도 읽는다. 묶음 안 이름은 그대로 — prompt.md · check.py(맨 위) · input/ · answer.json.
+연습 = practice/ 폴더, 없으면 gen.py seed 0(REQUIREMENTS §2). meta.json이 없는 폴더는 문항이 아니라 건너뛴다.
 """
 from __future__ import annotations
 
@@ -49,13 +51,20 @@ else:  # 옛 구조 — judge.py·judge_common.py + 공용 코드(_scm·_receipt
 env = os.environ | ({"PYTHONPATH": os.pathsep.join(x for x in [str(root / "src"), os.environ.get("PYTHONPATH", "")] if x)} if kit.is_dir() else {})
 
 index = []
+def code(p: Path, name: str) -> Path:
+    """문항 코드 자리 — scripts/(새 구조) 또는 문항 맨 위(옛 구조)."""
+    return p / "scripts" / name if (p / "scripts" / name).is_file() else p / name
+
+
 for p in sorted(src.glob("p[0-9]*-*")):
+    if not (p / "meta.json").is_file():  # 재료만 있는 폴더(문항 아님)
+        continue
     meta = json.loads((p / "meta.json").read_text(encoding="utf-8"))
     if only and meta["id"] not in only:
         continue
     dst = out / p.name
     dst.mkdir()
-    prompt = (p / "prompt.md").read_text(encoding="utf-8").split("\n")
+    prompt = (p / "requirement.md" if (p / "requirement.md").is_file() else p / "prompt.md").read_text(encoding="utf-8").split("\n")
     if prompt and prompt[0].strip() == "---":  # 문서 머리말(frontmatter)을 뗀다
         end = next(i for i in range(1, len(prompt)) if prompt[i].strip() == "---")
         prompt = prompt[end + 1:]
@@ -65,9 +74,13 @@ for p in sorted(src.glob("p[0-9]*-*")):
         sys.exit(f"{p.name}: 참가자 지문에 '## 결과 형식'이 없다")
     (dst / "prompt.md").write_text(body + "\n", encoding="utf-8")
     shutil.copy(p / "meta.json", dst / "meta.json")
-    for f in p.glob("*.py"):
-        if f.name != "gen.py":
-            shutil.copy(f, dst / f.name)
+    if (p / "scripts").is_dir():  # 새 구조 — 서버에 가는 코드는 check.py 하나(풀이·gen은 운영진만)
+        if (p / "scripts" / "check.py").is_file():
+            shutil.copy(p / "scripts" / "check.py", dst / "check.py")
+    else:
+        for f in p.glob("*.py"):
+            if f.name != "gen.py":
+                shutil.copy(f, dst / f.name)
     serve = p / "server" / "serve.sh"
     host_only = serve.is_file() and "jarvisthon:host-only" in serve.read_text(encoding="utf-8")  # 맥에서 띄우는 문항 서버(p34 등)
     if (p / "server").is_dir() and not host_only:  # 서버형 문항 — 문항 서버 코드(start.sh가 server/serve.sh로 띄운다)
@@ -76,9 +89,9 @@ for p in sorted(src.glob("p[0-9]*-*")):
     if (p / "practice").is_dir():
         shutil.copytree(p / "practice" / "input", dst / "input")
         shutil.copy(p / "practice" / "answer.json", dst / "answer.json")
-    elif (p / "gen.py").exists():
+    elif code(p, "gen.py").is_file():
         with tempfile.TemporaryDirectory() as tmp:
-            r = subprocess.run(["uv", "run", "-q", "--all-extras", "--project", str(root), str(p / "gen.py"), "--seed", "0", "--out", tmp],
+            r = subprocess.run(["uv", "run", "-q", "--all-extras", "--project", str(root), str(code(p, "gen.py")), "--seed", "0", "--out", tmp],
                                capture_output=True, text=True, env=env)  # 문항 레포 의존성(옵션 포함 — p24 ortools 등) · 새 구조는 src/를 PYTHONPATH로
             if r.returncode:
                 sys.exit(f"{p.name} gen 실패: {r.stderr[-500:]}")
@@ -97,7 +110,7 @@ for p in sorted(src.glob("p[0-9]*-*")):
             "title": meta.get("title", ""),
             "ask": part.get("ask", ""),
             "difficulty": part.get("difficulty", ""),
-            "checker": "check.py" if (p / "check.py").exists() else "judge.py",
+            "checker": "check.py" if (dst / "check.py").exists() else "judge.py",
         })
     size = sum(f.stat().st_size for f in (dst / "input").rglob("*") if f.is_file())
     print(f"{p.name}: 질문 {len(parts)}개 · 입력 {size / 1e6:.1f}MB")
