@@ -72,8 +72,10 @@ npx github:vmc-inner-circle/jarvisthon
 **운영 중: Fly.io app `jarvisthon`**(도쿄 nrt, shared-cpu-1x 512MB, 볼륨 `jarvisthon_data`→`/data`, 상시 1대) · 주소 `wss://jarvisthon.vibemafiaclub.com/runtime`(호스팅케이알 CNAME → `jarvisthon.fly.dev`) · Free 플랜(월 $5 사용량 안) · **행사 후 `fly apps destroy jarvisthon`**
 
 ```bash
-uv run server/build-problems.py <문항 원본 폴더>       # 연습 묶음 server/problems/ (git 밖, 본 채점 final/은 넣지 않음)
-cd server && fly deploy --remote-only --ha=false    # 배포 (토큰은 fly secrets DISCORD_TOKEN)
+uv run server/ship.py --dry-run   # 두 레포 main 확인 → 빌드(약 2분) → 배포본과 무엇이 다른지(배포 안 함)
+uv run server/ship.py             # 위 + fly deploy + 배포 뒤 재대조·포트 점검. 문항 원본은 ../jarvisthon-problems
+uv run server/ship.py --verify    # 빌드·배포 없이 지금 server/problems/와 배포본만 대조(5초)
+# 손으로 할 때: uv run server/build-problems.py <문항 원본 폴더> → cd server && fly deploy --remote-only --ha=false
 fly logs -a jarvisthon
 ```
 
