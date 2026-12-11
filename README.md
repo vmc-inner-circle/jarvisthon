@@ -56,6 +56,7 @@ npx github:vmc-inner-circle/jarvisthon
 에이전트: 포털 안내문을 그대로 붙여 넣는다 — "https://jarvisthon.vibemafiaclub.com/mcp?t=<토큰>\n\n위 링크의 MCP를 연결해줘"
           (에이전트가 스스로 claude mcp add·codex mcp add 등을 실행한다)
 현장 화면: https://jarvisthon.vibemafiaclub.com/board (로그인 없음)
+초고급 현황 화면: https://jarvisthon.vibemafiaclub.com/stage (로그인 없음) — 팀별 해결 수·초고급 칩. 팀이 초고급을 처음 풀면 소리·컨페티·5초 배너, 겹치면 차례로. 띄운 뒤 화면을 한 번 클릭해야 소리가 난다
 ```
 
 - MCP 도구(`server/arena.js`): `list_problems`(문항·팀 진행 상태, `only_open`) · `get_problem`(지문·입력 파일 목록, 부르면 '지금 풀고 있는 사람'에 오름 — 점유 아님, 여럿이 같이 풀어도 된다) · `get_assets`(입력 파일 받기 셸 명령, 30분 유효, `os: posix|windows`) · `submit_answer`(`id`·`answer`·`method` 필수 → PASS·FAIL·FORMAT, PASS면 그 자리에서 팀 점수, FAIL이면 남은 횟수) · `stop_solving`(풀고 있는 사람에서 빠짐)

@@ -1,0 +1,145 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>자비스톤 초고급 현황</title>
+<!-- 행사장에 띄워 두는 화면(12/11 최수민): 팀 번호(팔찌 색) · 해결한 문항 수 · 해결한 초고급 칩.
+     팀이 초고급을 처음 풀면 소리 + 컨페티 + 5초 배너. 배너가 떠 있는 동안 새로 풀리면 끝난 뒤 이어서 띄운다.
+     화면을 처음 열 때 이미 풀린 건은 축하하지 않는다. 브라우저가 소리를 막으므로 처음에 한 번 클릭해야 소리가 난다. -->
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+<script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js"></script>
+<style>
+  :root { --ink:#0E0E12; --line:#2A2A33; --mute:#8A8A96; --amber:#FFB020 }
+  * { box-sizing:border-box }
+  html,body { margin:0; height:100%; background:var(--ink); color:#EDEDF2; font-family:Pretendard,system-ui,sans-serif; overflow:hidden }
+  .wrap { display:flex; flex-direction:column; height:100%; padding:4vh 4vw; gap:2.5vh }
+  .top { display:flex; align-items:baseline; gap:2vw }
+  h1 { margin:0; font-size:5vh; letter-spacing:.2em; color:var(--amber); font-weight:800 }
+  .sub { color:var(--mute); font-size:2.4vh }
+  .head, .t { display:grid; grid-template-columns:16vw 10vw 1fr; align-items:center; gap:2vw }
+  .head { color:var(--mute); font-size:1.9vh; padding:0 1.4vw }
+  .rows { flex:1; display:flex; flex-direction:column; gap:1vh; min-height:0 }
+  .t { flex:1; max-height:10vh; min-height:0; padding:0 1.4vw; border:1px solid var(--line); border-radius:1.2vh; border-left-width:1.2vh }
+  .team { font-size:4vh; font-weight:900; white-space:nowrap }
+  .team small { font-size:2vh; font-weight:600; color:var(--mute); margin-left:.6vw }
+  .cnt { font-size:4.4vh; font-weight:800; font-variant-numeric:tabular-nums }
+  .cnt small { font-size:2vh; color:var(--mute); font-weight:500; margin-left:.3vw }
+  .chips { display:flex; gap:.8vw; overflow:hidden; white-space:nowrap }
+  .chip { display:inline-flex; align-items:center; gap:.6vw; padding:.7vh 1.1vw; border-radius:99px; font-size:2.2vh; font-weight:700; color:#111; max-width:28vw; min-width:0; flex:0 1 auto }
+  .chip b { flex:none }
+  .chip b { font-weight:900 }
+  .chip span { overflow:hidden; text-overflow:ellipsis }
+  .empty { color:var(--mute); font-size:2.6vh; margin:auto }
+
+  .banner { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; background:rgba(8,8,12,.72); opacity:0; pointer-events:none; transition:opacity .35s; z-index:5 }
+  .banner.on { opacity:1 }
+  .card { text-align:center; padding:6vh 6vw; border-radius:3vh; background:#16161D; border:.6vh solid; transform:scale(.8); transition:transform .45s cubic-bezier(.2,1.6,.4,1) }
+  .banner.on .card { transform:scale(1) }
+  .card .k { font-size:3.4vh; color:var(--amber); font-weight:800; letter-spacing:.3em }
+  .card .big { font-size:13vh; font-weight:900; line-height:1.15; margin:2vh 0 }
+  .card .q { font-size:4.4vh; font-weight:700 }
+  .card .who { font-size:2.8vh; color:var(--mute); margin-top:1.6vh }
+
+  .gate { position:fixed; inset:0; display:flex; align-items:center; justify-content:center; background:rgba(0,0,0,.6); z-index:10; cursor:pointer; font-size:3vh; font-weight:700 }
+  .gate div { padding:3vh 4vw; border:2px dashed var(--amber); border-radius:2vh; color:var(--amber) }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top"><h1>JARVISTHON</h1><span class="sub">초고급 문제 해결 현황</span></div>
+  <div class="head"><div>팀</div><div>해결한 문제</div><div>해결한 초고급</div></div>
+  <div class="rows" id="rows"></div>
+</div>
+<div class="banner" id="banner"><div class="card" id="card"></div></div>
+<div class="gate" id="gate"><div>화면을 한 번 클릭하면 소리가 켜져요 (전체 화면)</div></div>
+<script>
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+const SHOW_MS = 5000, GAP_MS = 500;
+let seen = null; // 이미 본 '팀:문항' — 처음 불러올 때 있던 건은 축하하지 않는다
+const queue = [];
+let playing = false, audio = null;
+
+async function load() {
+  const B = await fetch("/api/board", { cache: "no-store" }).then((r) => r.json());
+  const teams = [...B.teams].sort((a, b) => a.no - b.no);
+  document.getElementById("rows").innerHTML = teams.length ? teams.map((t) => `
+    <div class="t" style="border-left-color:${t.color}">
+      <div class="team" style="color:${t.color}">${t.no}팀<small>${esc(t.name)}</small></div>
+      <div class="cnt">${t.solved}<small>문제</small></div>
+      <div class="chips">${t.ultra.map((u) => `<span class="chip" style="background:${t.color}"><b>${esc(u.id)}</b><span>${esc(u.title)}</span></span>`).join("")}</div>
+    </div>`).join("") : `<div class="empty">아직 팀이 없어요 — 포털에서 팔찌 색을 고르면 여기에 나와요</div>`;
+  const first = !seen, fresh = [];
+  seen ??= new Set();
+  for (const t of teams) for (const u of t.ultra) {
+    const key = `${t.no}:${u.id}`;
+    if (!first && !seen.has(key)) fresh.push({ team: t, u });
+    seen.add(key);
+  }
+  fresh.sort((a, b) => Date.parse(a.u.at) - Date.parse(b.u.at));
+  queue.push(...fresh);
+  next();
+}
+
+async function next() {
+  if (playing || !queue.length) return;
+  playing = true;
+  const { team, u } = queue.shift();
+  const card = document.getElementById("card");
+  card.style.borderColor = team.color;
+  card.innerHTML = `<div class="k">초고급 해결</div>
+    <div class="big"><span style="color:${team.color}">${team.no}팀</span> · ${esc(u.id)}</div>
+    <div class="q">${esc(u.title)}</div>
+    <div class="who">${esc(u.name)} 님이 풀었어요</div>`;
+  document.getElementById("banner").classList.add("on");
+  fanfare();
+  burst(team.color);
+  await new Promise((r) => setTimeout(r, SHOW_MS));
+  document.getElementById("banner").classList.remove("on");
+  await new Promise((r) => setTimeout(r, GAP_MS));
+  playing = false;
+  next();
+}
+
+function burst(color) {
+  if (typeof confetti !== "function") return;
+  const colors = [color, "#FFB020", "#FFFFFF"];
+  const end = Date.now() + 1800;
+  (function frame() {
+    confetti({ particleCount: 7, angle: 60, spread: 70, origin: { x: 0, y: 0.75 }, colors, zIndex: 20 });
+    confetti({ particleCount: 7, angle: 120, spread: 70, origin: { x: 1, y: 0.75 }, colors, zIndex: 20 });
+    if (Date.now() < end) requestAnimationFrame(frame);
+  })();
+  confetti({ particleCount: 180, spread: 110, startVelocity: 55, origin: { y: 0.55 }, colors, zIndex: 20 });
+}
+
+// 소리 파일 없이 WebAudio로 짧은 팡파르(도-미-솔-도)
+function fanfare() {
+  if (!audio) return;
+  const t0 = audio.currentTime + 0.02;
+  [[523.25, 0], [659.25, 0.12], [783.99, 0.24], [1046.5, 0.36], [1046.5, 0.6]].forEach(([f, dt], i) => {
+    for (const type of ["square", "triangle"]) {
+      const o = audio.createOscillator(), g = audio.createGain();
+      o.type = type; o.frequency.value = f;
+      const len = i === 4 ? 0.9 : 0.16, vol = type === "square" ? 0.08 : 0.18;
+      g.gain.setValueAtTime(0, t0 + dt);
+      g.gain.linearRampToValueAtTime(vol, t0 + dt + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.0001, t0 + dt + len);
+      o.connect(g).connect(audio.destination);
+      o.start(t0 + dt); o.stop(t0 + dt + len + 0.05);
+    }
+  });
+}
+
+document.getElementById("gate").addEventListener("click", () => {
+  audio = new (window.AudioContext || window.webkitAudioContext)();
+  audio.resume();
+  document.documentElement.requestFullscreen?.().catch(() => {});
+  document.getElementById("gate").remove();
+});
+
+load().catch(() => {});
+setInterval(() => load().catch(() => {}), 2000);
+</script>
+</body>
+</html>
