@@ -35,6 +35,15 @@ only = None
 if "--only" in sys.argv:
     only = set(sys.argv[sys.argv.index("--only") + 1].split(","))
 out = Path(__file__).resolve().parent / "problems"
+# 같은 server/problems/를 두 빌드가 동시에 지우고 쓰면 문항 파일이 빠진 묶음이 배포된다(12/12 p15 지문 누락).
+# ship.py가 잠금을 쥐고 부르면(JARVISTHON_BUILD_LOCKED=1) 다시 잡지 않는다.
+if os.environ.get("JARVISTHON_BUILD_LOCKED") != "1":
+    import fcntl
+    _lock = open(out.parent / ".build.lock", "w")
+    try:
+        fcntl.flock(_lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit("다른 빌드·배포(ship.py 또는 build-problems.py)가 server/problems/를 쓰는 중이다 — 끝난 뒤 다시 돌린다")
 shutil.rmtree(out, ignore_errors=True)
 out.mkdir()
 

@@ -141,6 +141,14 @@ def check_ports() -> int:
 
 def main() -> int:
     args = set(sys.argv[1:])
+    # 빌드 → 대조 → 배포 동안 server/problems/를 혼자 쓴다 — 동시에 돌면 파일이 빠진 묶음이 나간다(12/12 p15)
+    import fcntl
+    lock = open(SERVER / ".build.lock", "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit("다른 ship.py·build-problems.py가 돌고 있다 — 끝난 뒤 다시 돌린다")
+    os.environ["JARVISTHON_BUILD_LOCKED"] = "1"
     if "--verify" not in args:
         t = step("두 레포 확인")
         ensure_clean_main(REPO)
@@ -148,7 +156,7 @@ def main() -> int:
         done(t)
         t = step("문항 묶음 빌드")
         # 문항 레포 .python-version(3.14.6)이 이 맥에 없을 수 있다 — pyproject는 >=3.14만 요구
-        env = os.environ | {"UV_PYTHON": os.environ.get("UV_PYTHON", "3.14")}
+        env = os.environ | {"JARVISTHON_BUILD_LOCKED": "1", "UV_PYTHON": os.environ.get("UV_PYTHON", "3.14")}
         r = subprocess.run([sys.executable, str(SERVER / "build-problems.py"), str(PROBLEMS_REPO)], capture_output=True, text=True, env=env)
         if r.returncode:
             sys.exit(f"빌드 실패\n{r.stdout[-800:]}\n{r.stderr[-1500:]}")
