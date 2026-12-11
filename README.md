@@ -58,7 +58,7 @@ npx github:vmc-inner-circle/jarvisthon
 현장 화면: https://jarvisthon.vibemafiaclub.com/board (로그인 없음)
 ```
 
-- MCP 도구: `list_problems` · `get_problem`(지문·입력 파일 목록, 부르면 '지금 풀고 있는 사람'에 올림 — 점유 없음, 여럿이 같이 푼다. 90분 활동 없으면 숨김) · `get_assets`(입력 받기 셸 명령 — 30분짜리 서명 주소 `/api/assets/<폴더>?d=…`, tar.gz, 참가자 토큰은 명령에 넣지 않음, `os: "windows"`면 PowerShell용. 풀이 목록에 안 올림) · `submit_answer`(PASS·FAIL·FORMAT, PASS면 그 자리에서 팀 점수) · `stop_solving`(옛 이름 `release_problem`도 받는다)
+- MCP 도구(`server/arena.js`): `list_problems`(문항·팀 진행 상태, `only_open`) · `get_problem`(지문·입력 파일 목록, 부르면 '지금 풀고 있는 사람'에 오름 — 점유 아님, 여럿이 같이 풀어도 된다) · `get_assets`(입력 파일 받기 셸 명령, 30분 유효, `os: posix|windows`) · `submit_answer`(PASS·FAIL·FORMAT, PASS면 그 자리에서 팀 점수) · `stop_solving`(풀고 있는 사람에서 빠짐)
 - 채점기는 연습 채점과 같다(풀면 통과). 팀·문항당 첫 PASS만 점수, 배점 왕초보 1 · 초급 3 · 중급 5 · 고급 7 · 초고급 10(`ARENA_POINTS` JSON으로 바꾼다)
 - 기록: `/data/arena.json`(팀·풀고 있는 사람·해결) · `/data/practice.jsonl`(`source: "mcp"` — 시상 전 감사용 시각·사람·팀)
 - 토큰: www가 `JARVISTHON_ARENA_SECRET`(Vercel)으로 서명, 서버는 `ARENA_SECRET`(fly secrets, 같은 값)으로 확인. 만료 12/13 06:00
