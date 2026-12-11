@@ -66,7 +66,19 @@ primary_region = "nrt"
     port = 8097
     handlers = ["tls", "http"]
 
+# 서버형 문항 서버 — https://jarvisthon.vibemafiaclub.com:8098/ (p98 옥상 배달, node)
+[[services]]
+  internal_port = 8098
+  protocol = "tcp"
+  auto_stop_machines = "off"
+  auto_start_machines = true
+  min_machines_running = 1
+
+  [[services.ports]]
+    port = 8098
+    handlers = ["tls", "http"]
+
 [[vm]]
   size = "shared-cpu-1x"
-  # 서버형 문항 서버 3개(파이썬 2 · node 1)를 같이 띄운다
+  # 서버형 문항 서버 4개(파이썬 2 · node 2)를 같이 띄운다
   memory = "1gb"
