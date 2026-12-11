@@ -108,6 +108,17 @@ if (process.argv.includes("--serve")) {
   await fetch(base + "/api/admin/attempts", { method: "POST", headers: { "x-admin-key": "adm" }, body: JSON.stringify({ team: 5, id: "p01" }) });
   await new Promise((r) => setTimeout(r, 1100));
   ok(/p01: FAIL/.test((await mcp(crowd[0], "tools/call", { name: "submit_answer", arguments: { id: "p01", answer: wrong, method: how } })).result.content[0].text), "운영진이 되돌리면 다시 낼 수 있다");
+  // 답 칸이 작은 문항은 상한이 작다 — p10(지점 하나) 1번 · p03(숫자 하나) 3번 · p64(미끼 관문) 1번
+  const { failCapOf } = await import("../server/arena.js");
+  ok(failCapOf({ top_receivable_branch: "branch" }, "p10") === 1 && failCapOf({ supplier: "one_of<name>" }, "p04") === 1 && failCapOf({ total_sales: "int" }, "p03") === 3
+    && failCapOf({ self: "int", child: "int" }, "p51") === 3 && failCapOf({ token: "text" }, "p64") === 1 && failCapOf({ token: "text" }, "p61") === 20 && failCapOf({ a: "set<code>" }, "p11") === 20, "답 형식별 상한(1·3·20)");
+  const gp10 = await mcp(crowd[1], "tools/call", { name: "get_problem", arguments: { id: "p10" } });
+  ok(/FAIL 1번까지만/.test(gp10.result.content[0].text), "get_problem에 문항 상한 안내");
+  await new Promise((r) => setTimeout(r, 1100));
+  const r10 = (await mcp(crowd[1], "tools/call", { name: "submit_answer", arguments: { id: "p10", answer: { top_receivable_branch: "없는점" }, method: how } })).result.content[0].text;
+  await new Promise((r) => setTimeout(r, 1100));
+  const r10b = (await mcp(crowd[1], "tools/call", { name: "submit_answer", arguments: { id: "p10", answer: { top_receivable_branch: "홍대점" }, method: how } })).result;
+  ok(/p10: FAIL/.test(r10) && r10b.isError && /상한 1번/.test(r10b.content[0].text), "p10은 한 번 틀리면 더 못 낸다");
   await fetch(base + "/api/admin/config", { method: "POST", headers: { "x-admin-key": "adm" }, body: JSON.stringify({ closeAt: new Date(Date.now() - 1000).toISOString() }) });
   const closed = await mcp(B, "tools/call", { name: "submit_answer", arguments: { id: "p02", answer: {}, method: how } });
   ok(/마감/.test(closed.result.content[0].text), "마감 뒤 제출 거절");
