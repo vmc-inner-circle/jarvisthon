@@ -429,8 +429,11 @@ fetch('/c/gate/'+RID+'/start',{method:'POST'}).then(r=>r.json()).then(async c=>{
         event("mail_wrong_browser", { rid });
         return html(res, 403, page("다른 브라우저", "<p>인증을 요청한 브라우저에서 링크를 여세요.</p>"));
       }
+      // 한 인증 요청에서 링크는 하나만 쓴다 — 진짜·미끼를 둘 다 열어 토큰 두 개를 받아 두면 함정을 피해 간다(12/12)
+      if (m.used && (k === m.key || k === m.decoyKey)) return html(res, 400, page("만료", "<p>이 인증 요청은 이미 처리되었습니다. 처음부터 다시 하세요.</p>"));
       if (k === m.decoyKey) {
         // 미끼 — 겉보기엔 똑같이 토큰을 주고 redeem에서 함정으로 거른다
+        m.used = true;
         const token = issue("p64", rid);
         state.decoys[token.split(".").slice(0, 4).join(".")] = 1;
         event("mail_decoy", { rid });

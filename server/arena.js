@@ -4,6 +4,7 @@
 //   (12/11 밤 최수민: 점유 개념은 없앤다 — 한 문항을 여럿이 같이 풀 수 있고, 풀고 있는 사람 목록만 보인다)
 // - /mcp: Streamable HTTP(무상태 JSON-RPC) — list_problems · get_problem · get_assets · submit_answer · stop_solving
 // - /board: 행사장 화면 — 팀 점수·최근 해결·마감 카운트다운
+// - /stage: 행사장 화면 — 팀별 해결 수·초고급 해결 칩, 팀이 초고급을 처음 풀면 소리·컨페티·5초 배너(12/11 최수민)
 // 채점은 practice.js의 연습 채점기를 그대로 쓴다(12/11 "풀면 통과" — 연습 입력 PASS가 곧 점수, REQUIREMENTS §0)
 import fs from "node:fs";
 import path from "node:path";
@@ -23,6 +24,19 @@ const ORDER = ["왕초보", "초급", "중급", "고급", "초고급"];
 const MIN_GAP_MS = 1000;
 // 찍기 금지(12/11 최수민) — 팀×문항 FAIL 상한. FORMAT은 세지 않는다. 운영진이 /api/admin/attempts로 되돌린다
 const MAX_FAILS = Number(process.env.ARENA_MAX_FAILS || 20);
+// 답 칸이 작으면 20번 안에 모든 경우를 낼 수 있다(12/12 검토: p10 지점 6곳 → 4번째, p04 단순 순위 → 2번째에 PASS).
+// 답 형식(meta.json parts.<질문>.answer)으로 상한을 정한다 — 선택 하나 1번 · 숫자 1~2개 3번 · 나머지 MAX_FAILS
+// 관문 문항 중 미끼가 있는 것 — 토큰은 추측할 수 없지만 진짜·미끼 토큰을 둘 다 받아 두고 차례로 내면 함정을 피해 간다
+//   p64: 인증 요청을 두 번 받아 한 번은 진짜, 한 번은 미끼 링크를 연다 · p65: 빈 시간마다 다시 전화해 변경번호를 여럿 받는다
+const FAIL_CAP_OVERRIDE = { p64: 1, p65: 1 };
+export function failCapOf(answer, id) {
+  if (FAIL_CAP_OVERRIDE[id]) return FAIL_CAP_OVERRIDE[id];
+  const t = Object.values(answer || {});
+  if (!t.length || !t.every((x) => typeof x === "string")) return MAX_FAILS;
+  if (t.length === 1 && /^(one_of|branch$|name$)/.test(t[0])) return 1;
+  if (t.length <= 2 && t.every((x) => /^(int|float)/.test(x))) return 3;
+  return MAX_FAILS;
+}
 const LOG_ANSWER_MAX = 50_000; // 감사 기록에 남기는 답 원문 길이
 const MAX_BODY = 2 * 1024 * 1024;
 const ASSET_TTL_MS = 30 * 60 * 1000; // get_assets가 주는 받기 주소 유효 시간 — 참가자 토큰을 셸 명령에 남기지 않는다
@@ -74,6 +88,15 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
   const pointsOf = (q) => POINTS[q.difficulty] ?? 1;
   const teamOf = (uid) => state.teams[uid]?.team ?? null;
   const k = (team, id) => `${team}:${id}`;
+  const caps = new Map();
+  const capOf = (q) => {
+    if (!caps.has(q.id)) {
+      let answer = null;
+      try { answer = JSON.parse(fs.readFileSync(path.join(practice.dir, q.folder, "meta.json"), "utf8")).parts?.[q.part]?.answer; } catch {}
+      caps.set(q.id, failCapOf(answer, q.id));
+    }
+    return caps.get(q.id);
+  };
 
   // 같은 폴더(입력)를 쓰는 다른 문항 — 한 번 받으면 다시 받지 않아도 된다
   function siblingsNote(q) {
@@ -174,7 +197,8 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
     if (how.length < 10) return { error: "method가 없어요 — 어떻게 풀었는지(쓴 도구·스크립트·판단 근거)를 한두 줄로 적어 주세요. 찍은 답은 0점 처리합니다" };
     const key = k(team, q.id);
     const fails = state.fails[key] ?? 0;
-    if (!state.solved[key] && fails >= MAX_FAILS) return { error: `${q.id}는 우리 팀이 FAIL ${fails}번이라 더 낼 수 없어요(찍기 방지). 채점이 이상하다고 보면 운영진에게 알려 주세요` };
+    const cap = capOf(q);
+    if (!state.solved[key] && fails >= cap) return { error: `${q.id}는 우리 팀이 FAIL ${fails}번이라 더 낼 수 없어요(이 문항 상한 ${cap}번, 찍기 방지). 채점이 이상하다고 보면 운영진에게 알려 주세요` };
     if (Date.now() - (lastSubmit.get(user.uid) ?? 0) < MIN_GAP_MS) return { error: "1초에 한 번만 낼 수 있어요. 잠시 뒤 다시 내 주세요" };
     lastSubmit.set(user.uid, Date.now());
     const submission = typeof answer === "string" ? answer : JSON.stringify(answer);
@@ -198,15 +222,22 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
     fs.appendFile(logFile, JSON.stringify({ at: new Date().toISOString(), source: "mcp", id: q.id, result: r.word, ms: Date.now() - t0, user: user.name, uid: user.uid, team, detail: r.detail, method: how.slice(0, 2000), answer: submission.slice(0, LOG_ANSWER_MAX) }) + "\n", () => {});
     if (!state.solved[key]) startSolving(user, q.id);
     log(`arena ${q.id} ${r.word} team${team} ${user.name}`);
-    return { id: q.id, result: r.word, fresh, already: r.word === "PASS" && !fresh, score: teamScore(team), failsLeft: state.solved[key] ? null : MAX_FAILS - (state.fails[key] ?? 0) };
+    return { id: q.id, result: r.word, fresh, already: r.word === "PASS" && !fresh, score: teamScore(team), failsLeft: state.solved[key] ? null : cap - (state.fails[key] ?? 0) };
   }
 
+  // 팀이 푼 초고급 문항(푼 순서) — /stage 화면의 칩·축하 연출용
+  function ultraOf(team) {
+    return Object.entries(state.solved)
+      .filter(([key, s]) => key.startsWith(`${team}:`) && s.difficulty === "초고급")
+      .map(([key, s]) => ({ id: key.split(":")[1], title: practice.byId.get(key.split(":")[1])?.title ?? "", name: s.name, at: s.at }))
+      .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+  }
   function board() {
     const solvedIds = new Set(Object.keys(state.solved).map((key) => key.split(":")[1]));
     const members = {};
     for (const t of Object.values(state.teams)) (members[t.team] ??= []).push(t.name);
     const teams = TEAMS.filter((t) => members[t.no]?.length || Object.keys(state.solved).some((key) => key.startsWith(`${t.no}:`)))
-      .map((t) => ({ ...t, members: members[t.no] ?? [], ...teamScore(t.no) }))
+      .map((t) => ({ ...t, members: members[t.no] ?? [], ...teamScore(t.no), ultra: ultraOf(t.no) }))
       .sort((a, b) => b.points - a.points || b.solved - a.solved || a.no - b.no);
     const total = practice.index.length;
     const byDiff = ORDER.map((d) => ({ difficulty: d, points: POINTS[d], total: practice.index.filter((q) => q.difficulty === d).length, solvedByAny: practice.index.filter((q) => q.difficulty === d && solvedIds.has(q.id)).length }));
@@ -220,7 +251,7 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
     { name: "list_problems", description: "자비스톤 문항 목록과 우리 팀 진행 상태(해결·지금 풀고 있는 팀원·남음). 무엇을 풀지 고를 때 부른다.", inputSchema: { type: "object", properties: { only_open: { type: "boolean", description: "true면 팀이 아직 안 푼 문항만" } } } },
     { name: "get_problem", description: "문항 하나의 지문과 입력 파일 목록을 돌려준다. 부르면 나를 그 문항의 '지금 풀고 있는 사람'에 올린다(팀원에게 보인다. 여럿이 같이 풀어도 된다). 입력 파일은 get_assets로 받는다.", inputSchema: { type: "object", properties: { id: { type: "string", description: "문항 번호. 예: p01" } }, required: ["id"] } },
     { name: "get_assets", description: "문항의 입력 파일(첨부)을 내려받는 셸 명령을 돌려준다. 돌려준 명령을 셸에서 그대로 실행하면 작업 폴더의 problems/<폴더>/input/ 에 풀린다. 받기 주소는 30분 동안만 유효하니 받기 직전에 부른다.", inputSchema: { type: "object", properties: { id: { type: "string", description: "문항 번호. 예: p01" }, os: { type: "string", enum: ["posix", "windows"], description: "명령을 실행할 셸. macOS·Linux·WSL·Git Bash는 posix(기본), Windows PowerShell은 windows" } }, required: ["id"] } },
-    { name: "submit_answer", description: `답을 채점한다. 결과는 PASS·FAIL·FORMAT 한 단어(정답·틀린 이유는 주지 않는다). PASS면 그 자리에서 팀 점수가 들어간다. 답 형식은 지문의 「결과 형식」 절을 따른다. 찍기(풀지 않고 값을 바꿔 가며 내기)는 금지다 — 팀·문항마다 FAIL ${MAX_FAILS}번이면 더 낼 수 없고, 시상 전에 method와 세션 기록을 감사해 찍은 답은 0점 처리한다.`, inputSchema: { type: "object", properties: { id: { type: "string", description: "문항 번호. 예: p01" }, answer: { type: ["object", "array", "string", "number", "boolean"], description: "지문이 정한 형식의 답(JSON 객체·배열 또는 JSON 문자열)" }, method: { type: "string", description: "어떻게 풀었는지 한두 줄 — 쓴 도구·스크립트 경로·판단 근거. 감사용(채점에는 쓰지 않는다)" } }, required: ["id", "answer", "method"] } },
+    { name: "submit_answer", description: `답을 채점한다. 결과는 PASS·FAIL·FORMAT 한 단어(정답·틀린 이유는 주지 않는다). PASS면 그 자리에서 팀 점수가 들어간다. 답 형식은 지문의 「결과 형식」 절을 따른다. 찍기(풀지 않고 값을 바꿔 가며 내기)는 금지다 — 팀·문항마다 FAIL 상한(get_problem에 적힌 횟수 — 기본 ${MAX_FAILS}번, 답 칸이 작은 문항은 1~3번)에 닿으면 더 낼 수 없고, 시상 전에 method와 세션 기록을 감사해 찍은 답은 0점 처리한다.`, inputSchema: { type: "object", properties: { id: { type: "string", description: "문항 번호. 예: p01" }, answer: { type: ["object", "array", "string", "number", "boolean"], description: "지문이 정한 형식의 답(JSON 객체·배열 또는 JSON 문자열)" }, method: { type: "string", description: "어떻게 풀었는지 한두 줄 — 쓴 도구·스크립트 경로·판단 근거. 감사용(채점에는 쓰지 않는다)" } }, required: ["id", "answer", "method"] } },
     { name: "stop_solving", description: "그 문항의 '지금 풀고 있는 사람'에서 나를 뺀다(그만 풀 때).", inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
   ];
   const text = (t, isError = false) => ({ content: [{ type: "text", text: t }], ...(isError ? { isError: true } : {}) });
@@ -249,7 +280,7 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
       const size = files.reduce((a, f) => a + f.size, 0);
       const preview = files.slice(0, 15).map((f) => `- input/${f.path} (${f.size}B)`).join("\n");
       return text(
-        `# ${q.id} ${q.title} — ${q.difficulty}(${pointsOf(q)}점)\n${note}\n\n## 입력 파일\n${files.length}개(${(size / 1048576).toFixed(1)}MB) — get_assets(id="${q.id}")가 주는 명령으로 problems/${q.folder}/ 에 받는다${siblingsNote(q)}\n${preview}${files.length > 15 ? `\n- … 외 ${files.length - 15}개` : ""}\n\n## 지문 (prompt.md)\n${prompt}\n\n## 제출\nsubmit_answer(id="${q.id}", answer=<지문의 형식대로>)`,
+        `# ${q.id} ${q.title} — ${q.difficulty}(${pointsOf(q)}점)\n${note}\n\n## 입력 파일\n${files.length}개(${(size / 1048576).toFixed(1)}MB) — get_assets(id="${q.id}")가 주는 명령으로 problems/${q.folder}/ 에 받는다${siblingsNote(q)}\n${preview}${files.length > 15 ? `\n- … 외 ${files.length - 15}개` : ""}\n\n## 지문 (prompt.md)\n${prompt}\n\n## 제출\nsubmit_answer(id="${q.id}", answer=<지문의 형식대로>, method=<풀이 방법>)\n- 이 문항은 팀 전체에서 FAIL ${capOf(q)}번까지만 낼 수 있다(FORMAT은 세지 않음)${capOf(q) < MAX_FAILS ? " — 답 칸이 작아 찍기를 막으려고 줄였다. 확신이 설 때만 낸다" : ""}. 지금 우리 팀 FAIL ${state.fails[k(team, q.id)] ?? 0}번.`,
       );
     }
     if (name === "get_assets") {
@@ -293,7 +324,7 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
       const v = ["2025-06-18", "2025-03-26", "2024-11-05"].includes(m.params?.protocolVersion) ? m.params.protocolVersion : "2025-06-18";
       return ok({
         protocolVersion: v, capabilities: { tools: {} }, serverInfo: { name: "jarvisthon", version: "1.0.0" },
-        instructions: `자비스톤 문항을 풀고 내는 MCP. list_problems로 고르고, get_problem으로 지문을 받고(풀이 중 표시), get_assets가 주는 셸 명령으로 입력 파일을 받아, submit_answer로 낸다(answer와 함께 method에 풀이 방법을 적는다). 결과는 PASS·FAIL·FORMAT 한 단어. 찍기는 금지 — 팀·문항마다 FAIL ${MAX_FAILS}번까지.`,
+        instructions: `자비스톤 문항을 풀고 내는 MCP. list_problems로 고르고, get_problem으로 지문을 받고(풀이 중 표시), get_assets가 주는 셸 명령으로 입력 파일을 받아, submit_answer로 낸다(answer와 함께 method에 풀이 방법을 적는다). 결과는 PASS·FAIL·FORMAT 한 단어. 찍기는 금지 — 팀·문항마다 FAIL 상한이 있다(기본 ${MAX_FAILS}번, 답 칸이 작은 문항은 1~3번, get_problem에 적힘).`,
       });
     }
     if (m.method === "ping") return ok({});
@@ -340,6 +371,7 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
     const p = url.pathname;
     if (p === "/portal" || p === "/portal/") return page(res, "portal.html"), true;
     if (p === "/board" || p === "/board/") return page(res, "board.html"), true;
+    if (p === "/stage" || p === "/stage/") return page(res, "stage.html"), true;
     if (p === "/api/board" && req.method === "GET") return json(res, 200, board()), true;
     if (p === "/api/teams" && req.method === "GET") return json(res, 200, TEAMS), true;
 
@@ -358,7 +390,7 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
         delete state.fails[k(b.team, String(b.id ?? "").toLowerCase())];
         save();
       }
-      return json(res, 200, { max: MAX_FAILS, fails: state.fails }), true;
+      return json(res, 200, { max: MAX_FAILS, caps: Object.fromEntries(practice.index.map((q) => [q.id, capOf(q)]).filter(([, c]) => c < MAX_FAILS)), fails: state.fails }), true;
     }
 
     if (p === "/mcp") {
