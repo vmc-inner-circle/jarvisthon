@@ -136,14 +136,11 @@ function render() {
     app.innerHTML = h; return;
   }
   const s = data.score;
-  const cc = `claude mcp add --transport http jarvisthon "${me.mcpUrl}"`;
-  const cx = `codex mcp add jarvisthon --url "${me.mcpUrl}"`;
+  const ask = `${me.mcpUrl}\n\n위 링크의 MCP를 연결해줘`;
   h += `<div class="card"><div class="score"><b>${s.points}점</b><span>${s.solved}문항 해결</span><span class="mute">팀원: ${data.members.map(esc).join(", ")}</span>${me.closeAt ? `<span class="mute">마감 ${new Date(me.closeAt).toLocaleTimeString("ko-KR",{hour:"2-digit",minute:"2-digit"})}</span>` : ""}${me.closed ? `<span class="chip" style="background:#FF4545">마감</span>` : ""}</div></div>`;
   h += `<div class="card"><details ${s.solved ? "" : "open"}><summary>내 에이전트에 MCP 연결하기</summary>
-    <p class="mute">이 주소에는 내 로그인 토큰이 들어 있어요 — 남에게 주지 마세요. 연결한 뒤 에이전트에게 "자비스톤 문제 목록 보여 줘"라고 해 보세요.</p>
-    <div class="mute">Claude Code</div><div class="row-copy"><pre id="c1">${esc(cc)}</pre><button class="copy" onclick="copyFrom(this,'c1')">복사</button></div>
-    <div class="mute">Codex</div><div class="row-copy"><pre id="c2">${esc(cx)}</pre><button class="copy" onclick="copyFrom(this,'c2')">복사</button></div>
-    <div class="mute">그 밖의 에이전트 — Streamable HTTP MCP 주소</div><div class="row-copy"><pre id="c3">${esc(me.mcpUrl)}</pre><button class="copy" onclick="copyFrom(this,'c3')">복사</button></div>
+    <p class="mute">아래 글을 그대로 복사해 쓰던 에이전트(Claude Code·Codex 등)에 붙여 넣으세요. 링크에는 내 로그인 토큰이 들어 있어요 — 남에게 주지 마세요. 연결한 뒤 에이전트에게 "자비스톤 문제 목록 보여 줘"라고 해 보세요.</p>
+    <div class="row-copy"><pre id="c1">${esc(ask)}</pre><button class="copy" onclick="copyFrom(this,'c1')">복사</button></div>
   </details></div>`;
   const list = data.problems.filter((p) => tab === "all" || (tab === "open" ? p.status === "open" : tab === "mine" ? p.mine : p.status === "solved"));
   const cnt = (f) => data.problems.filter(f).length;
