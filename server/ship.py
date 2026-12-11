@@ -5,7 +5,7 @@
 
   uv run server/ship.py --dry-run      # 빌드하고 배포본과 무엇이 다른지만 본다(배포 안 함)
   uv run server/ship.py                # 위 + fly deploy + 배포 뒤 대조·포트 점검
-  uv run server/ship.py --verify       # 빌드·배포 없이 지금 server/problems/와 배포본만 대조
+  uv run server/ship.py --verify       # 빌드·배포 없이 지금 server/problems/와 배포본 대조 + 포트 점검
 
 문항 원본은 이 레포 옆 ../jarvisthon-problems(JARVISTHON_PROBLEMS로 바꿀 수 있다).
 두 레포 모두 main이고, 바뀐 파일이 없고, origin/main과 같아야 진행한다(push된 커밋만 배포).
@@ -157,8 +157,13 @@ def main() -> int:
     t = step("배포본과 대조")
     diff = compare(local_manifest(), remote_manifest())
     done(t)
-    if "--dry-run" in args or "--verify" in args:
-        return 0 if ("--dry-run" in args or diff == 0) else 1
+    if "--dry-run" in args:
+        return 0
+    if "--verify" in args:  # 시크릿만 바꾼 뒤 등 — 대조 + 포트 점검
+        t = step("포트 점검")
+        bad = check_ports()
+        done(t)
+        return 0 if diff == 0 and bad == 0 else 1
     if diff == 0:
         print("\n배포본과 같다 — 배포할 것 없음")
         return 0

@@ -74,7 +74,7 @@ npx github:vmc-inner-circle/jarvisthon
 ```bash
 uv run server/ship.py --dry-run   # 두 레포 main 확인 → 빌드(약 2분) → 배포본과 무엇이 다른지(배포 안 함)
 uv run server/ship.py             # 위 + fly deploy + 배포 뒤 재대조·포트 점검. 문항 원본은 ../jarvisthon-problems
-uv run server/ship.py --verify    # 빌드·배포 없이 지금 server/problems/와 배포본만 대조(5초)
+uv run server/ship.py --verify    # 빌드·배포 없이 배포본 대조 + 포트 점검(20초) — fly secrets만 바꾼 뒤에도
 # 손으로 할 때: uv run server/build-problems.py <문항 원본 폴더> → cd server && fly deploy --remote-only --ha=false
 fly logs -a jarvisthon
 ```
