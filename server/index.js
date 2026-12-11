@@ -41,7 +41,8 @@ const arena = createArena({
   baseUrl: process.env.PUBLIC_URL || "https://jarvisthon.vibemafiaclub.com",
 });
 
-const server = http.createServer(async (req, res) => {
+// 요청 하나의 오류가 프로세스를 내리지 않게 한다 — 재시작되면 메모리 상태(관문 세션·발송 횟수)가 날아간다
+async function route(req, res) {
   if (await challenge(req, res)) return;
   if (await arena(req, res)) return;
   if (await practice(req, res)) return;
@@ -50,7 +51,16 @@ const server = http.createServer(async (req, res) => {
     return res.end(JSON.stringify({ ok: true, runtimes: hub.status().filter((r) => r.online).length }));
   }
   res.writeHead(404).end();
+}
+const server = http.createServer((req, res) => {
+  route(req, res).catch((e) => {
+    console.error(`요청 오류 ${req.method} ${req.url?.split("?")[0]}: ${e.stack || e}`);
+    if (!res.headersSent) res.writeHead(500, { "content-type": "application/json" });
+    res.end(JSON.stringify({ error: "서버 오류" }));
+  });
 });
+process.on("unhandledRejection", (e) => console.error("unhandledRejection", e));
+process.on("uncaughtException", (e) => console.error("uncaughtException", e));
 const wss = new WebSocketServer({ server, path: "/runtime" });
 wss.on("connection", (ws) => hub.onRuntime(ws));
 server.listen(PORT, () => console.log(`jarvisthon server :${PORT}`));

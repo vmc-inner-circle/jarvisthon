@@ -9,6 +9,7 @@ import { spawn, execFile } from "node:child_process";
 import { WebSocketServer } from "ws";
 import { createHub } from "../server/hub.js";
 import { createPractice } from "../server/practice.js";
+process.env.PRACTICE_SUBMIT ??= "on"; // 이 시험은 옛 런타임 제출 경로를 본다(행사 서버에서는 꺼져 있다)
 
 const agent = process.argv[2] ?? "claude";
 const root = path.resolve(path.dirname(new URL(import.meta.url).pathname), "..");
