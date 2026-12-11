@@ -93,6 +93,31 @@ if (process.argv.includes("--serve")) {
   ok(solvedRow.status === "solved" && solvedRow.solvers.length === 0, "팀원 화면에 해결 표시·풀이 목록 비움");
   const logged = fs.readFileSync(path.join(tmp, "practice.jsonl"), "utf8").trim().split("\n").map((l) => JSON.parse(l)).filter((r) => r.source === "mcp");
   ok(logged.length >= 2 && logged.every((r) => r.method === how && typeof r.answer === "string"), "감사 기록에 답 원문·method");
+  // 팀이 이미 푼 문항도 다시 풀어 내면 개인 기록이 남는다(팀 점수는 그대로)
+  const again = await mcp(B, "tools/call", { name: "get_problem", arguments: { id: "p01" } });
+  ok(/풀고 있는 사람/.test(again.result.content[0].text) && /이미 해결한 문항이에요\(수민\)/.test(again.result.content[0].text), "해결된 문항도 get_problem으로 다시 풀기 + 해결한 팀원 안내");
+  ok((await call("/api/problems", A)).j.problems.find((p) => p.id === "p01").solvers.join() === "명근", "해결된 문항을 다시 푸는 팀원도 '풀고 있는 사람'에 보인다");
+  const passB = await mcp(B, "tools/call", { name: "submit_answer", arguments: { id: "p01", answer, method: how } });
+  ok(/p01: PASS/.test(passB.result.content[0].text) && /내 해결 기록은 남겼어요/.test(passB.result.content[0].text), "두 번째 팀원 PASS → 개인 기록");
+  const rowB = (await call("/api/problems", B)).j.problems.find((p) => p.id === "p01");
+  ok(rowB.solvedBy.join() === "수민,명근" && rowB.mineSolved && rowB.solvers.length === 0, "해결한 팀원 전부(푼 순서)·나: 해결·풀이 목록에서 빠짐");
+  const b2 = (await call("/api/board", "")).j;
+  ok(b2.teams[0].points === 1 && b2.teams[0].solved === 1 && b2.recent.filter((e) => e.id === "p01").length === 1, "팀 점수·현황판은 첫 PASS 1번만");
+  await new Promise((r) => setTimeout(r, 1100));
+  const passA2 = await mcp(A, "tools/call", { name: "submit_answer", arguments: { id: "p01", answer, method: how } });
+  ok(/점수·기록은 그대로/.test(passA2.result.content[0].text), "같은 사람이 또 PASS → 기록 1건 그대로");
+  ok(/해결\(수민, 명근\) · 나: 해결/.test((await mcp(A, "tools/call", { name: "list_problems", arguments: {} })).result.content[0].text), "list_problems에 해결한 팀원 전부·나: 해결");
+  await new Promise((r) => setTimeout(r, 300)); // save() 디바운스
+  const saved = JSON.parse(fs.readFileSync(path.join(tmp, "arena.json"), "utf8"));
+  ok(Object.keys(saved.personal).filter((key) => key.endsWith(":p01")).length === 2, "arena.json에 개인 기록 2건");
+  const oldFile = path.join(tmp, "old-arena.json");
+  fs.writeFileSync(oldFile, JSON.stringify({ teams: { "u-z": { team: 7, name: "옛사람" } }, solved: { "7:p02": { uid: "u-z", name: "옛사람", at: "2026-12-11T12:00:00Z", points: 1, difficulty: "왕초보" } } }));
+  const oldArena = createArena({ practice, stateFile: oldFile, logFile: path.join(tmp, "x.jsonl"), secret: SECRET, adminKey: "adm", baseUrl: base, log: () => {} });
+  const oldSrv = http.createServer(async (req, res) => { if (!(await oldArena(req, res))) res.writeHead(404).end(); });
+  await new Promise((r) => oldSrv.listen(PORT + 1, r));
+  const oldRow = (await (await fetch(`http://localhost:${PORT + 1}/api/problems`, { headers: { authorization: `Bearer ${signToken(SECRET, { uid: "u-z", name: "옛사람", exp })}` } })).json()).problems.find((p) => p.id === "p02");
+  oldSrv.close();
+  ok(oldRow.solvedBy.join() === "옛사람" && oldRow.mineSolved, "개인 기록 없던 옛 arena.json은 팀 첫 해결자로 채운다");
   // 찍기 상한 — 팀 5 사람 21명이 p01을 한 번씩 틀린다(1초 간격은 사람마다라 기다리지 않는다)
   const wrong = structuredClone(answer);
   wrong.overdue[0].amount += 1; // 형식은 맞고 한 칸만 틀린 p01 답(팀 5는 아직 안 풀었다)

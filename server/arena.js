@@ -70,13 +70,15 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
 
   function load() {
     try {
-      const st = { teams: {}, solving: {}, solved: {}, events: [], config: {}, mcp: {}, fails: {}, ...JSON.parse(fs.readFileSync(stateFile, "utf8")) };
+      const st = { teams: {}, solving: {}, solved: {}, personal: {}, events: [], config: {}, mcp: {}, fails: {}, ...JSON.parse(fs.readFileSync(stateFile, "utf8")) };
+      // 개인 해결 기록(12/11 추가) — 옛 파일은 팀 첫 해결자를 옮겨 채운다
+      for (const [key, s] of Object.entries(st.solved)) { const [team, id] = key.split(":"); st.personal[`${s.uid}:${id}`] ??= { name: s.name, team: Number(team), at: s.at }; }
       // 옛 점유(claims) 기록은 '풀고 있는 사람'으로 옮긴다
       for (const [key, c] of Object.entries(st.claims ?? {})) (st.solving[key] ??= {})[c.uid] = { name: c.name, at: c.at };
       delete st.claims;
       return st;
     } catch {
-      return { teams: {}, solving: {}, solved: {}, events: [], config: {}, mcp: {}, fails: {} };
+      return { teams: {}, solving: {}, solved: {}, personal: {}, events: [], config: {}, mcp: {}, fails: {} };
     }
   }
   function save() {
@@ -126,7 +128,7 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
     return building.get(folder);
   }
 
-  // 지금 풀고 있는 사람(최근 활동 순). 해결된 문항은 비운다
+  // 지금 풀고 있는 사람(최근 활동 순). 팀이 이미 푼 문항도 다시 풀 수 있다
   function solversOf(team, id) {
     const now = Date.now();
     return Object.entries(state.solving[k(team, id)] ?? {})
@@ -137,22 +139,33 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
   function problemsFor(team, uid) {
     return practice.index.map((q) => {
       const s = team ? state.solved[k(team, q.id)] : null;
-      const solvers = team && !s ? solversOf(team, q.id) : [];
+      const solvers = team ? solversOf(team, q.id) : [];
+      const solvedBy = team ? teamSolvers(team, q.id) : [];
       return {
         id: q.id, title: q.title, ask: q.ask, difficulty: q.difficulty, points: pointsOf(q),
         status: s ? "solved" : "open",
         by: s?.name ?? null,
         solvers: solvers.map((x) => x.name),
         mine: solvers.some((x) => x.uid === uid),
+        solvedBy: solvedBy.map((x) => x.name), // 이 문항을 PASS한 팀원 전부(푼 순서)
+        mineSolved: !!state.personal[`${uid}:${q.id}`],
       };
     });
+  }
+
+  // 이 문항을 PASS한 팀원(푼 순서) — 팀 점수와 별개인 개인 기록
+  function teamSolvers(team, id) {
+    const tail = `:${id}`;
+    return Object.entries(state.personal)
+      .filter(([key, v]) => v.team === team && key.endsWith(tail))
+      .map(([key, v]) => ({ uid: key.slice(0, -tail.length), name: v.name, at: v.at }))
+      .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   }
 
   // 풀기 시작(또는 활동 갱신) — 여럿이 같이 풀 수 있다
   function startSolving(user, id) {
     const team = teamOf(user.uid);
     const key = k(team, id);
-    if (state.solved[key]) return;
     (state.solving[key] ??= {})[user.uid] = { name: user.name, at: new Date().toISOString() };
     save();
   }
@@ -210,19 +223,25 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
       state.fails[key] = fails + 1;
       save();
     }
-    let fresh = false;
+    let fresh = false, mineFresh = false;
+    const pkey = `${user.uid}:${q.id}`;
+    if (r.word === "PASS" && !isClosed() && !state.personal[pkey]) {
+      state.personal[pkey] = { name: user.name, team, at: new Date().toISOString() };
+      mineFresh = true;
+      save();
+    }
+    if (r.word === "PASS") stopSolving(user, q.id);
     if (r.word === "PASS" && !state.solved[key] && !isClosed()) {
       state.solved[key] = { uid: user.uid, name: user.name, at: new Date().toISOString(), points: pointsOf(q), difficulty: q.difficulty };
-      delete state.solving[key];
       state.events.push({ at: state.solved[key].at, team, id: q.id, title: q.title, difficulty: q.difficulty, points: pointsOf(q), name: user.name });
       if (state.events.length > 500) state.events.splice(0, state.events.length - 500);
       fresh = true;
       save();
     }
     fs.appendFile(logFile, JSON.stringify({ at: new Date().toISOString(), source: "mcp", id: q.id, result: r.word, ms: Date.now() - t0, user: user.name, uid: user.uid, team, detail: r.detail, method: how.slice(0, 2000), answer: submission.slice(0, LOG_ANSWER_MAX) }) + "\n", () => {});
-    if (!state.solved[key]) startSolving(user, q.id);
+    if (r.word !== "PASS") startSolving(user, q.id);
     log(`arena ${q.id} ${r.word} team${team} ${user.name}`);
-    return { id: q.id, result: r.word, fresh, already: r.word === "PASS" && !fresh, score: teamScore(team), failsLeft: state.solved[key] ? null : cap - (state.fails[key] ?? 0) };
+    return { id: q.id, result: r.word, fresh, mineFresh, already: r.word === "PASS" && !fresh, score: teamScore(team), failsLeft: state.solved[key] ? null : cap - (state.fails[key] ?? 0) };
   }
 
   // 팀이 푼 초고급 문항(푼 순서) — /stage 화면의 칩·축하 연출용
@@ -248,7 +267,7 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
 
   // ── MCP ──────────────────────────────────────────────
   const TOOLS = [
-    { name: "list_problems", description: "자비스톤 문항 목록과 우리 팀 진행 상태(해결·지금 풀고 있는 팀원·남음). 무엇을 풀지 고를 때 부른다.", inputSchema: { type: "object", properties: { only_open: { type: "boolean", description: "true면 팀이 아직 안 푼 문항만" } } } },
+    { name: "list_problems", description: "자비스톤 문항 목록과 우리 팀 진행 상태(해결한 팀원·지금 풀고 있는 팀원·남음·내가 해결했는지). 팀이 이미 푼 문항도 다시 풀어 낼 수 있다(팀 점수는 그대로, 내 해결 기록은 남는다). 무엇을 풀지 고를 때 부른다.", inputSchema: { type: "object", properties: { only_open: { type: "boolean", description: "true면 팀이 아직 안 푼 문항만" } } } },
     { name: "get_problem", description: "문항 하나의 지문과 입력 파일 목록을 돌려준다. 부르면 나를 그 문항의 '지금 풀고 있는 사람'에 올린다(팀원에게 보인다. 여럿이 같이 풀어도 된다). 입력 파일은 get_assets로 받는다.", inputSchema: { type: "object", properties: { id: { type: "string", description: "문항 번호. 예: p01" } }, required: ["id"] } },
     { name: "get_assets", description: "문항의 입력 파일(첨부)을 내려받는 셸 명령을 돌려준다. 돌려준 명령을 셸에서 그대로 실행하면 작업 폴더의 problems/<폴더>/input/ 에 풀린다. 받기 주소는 30분 동안만 유효하니 받기 직전에 부른다.", inputSchema: { type: "object", properties: { id: { type: "string", description: "문항 번호. 예: p01" }, os: { type: "string", enum: ["posix", "windows"], description: "명령을 실행할 셸. macOS·Linux·WSL·Git Bash는 posix(기본), Windows PowerShell은 windows" } }, required: ["id"] } },
     { name: "submit_answer", description: `답을 채점한다. 결과는 PASS·FAIL·FORMAT 한 단어(정답·틀린 이유는 주지 않는다). PASS면 그 자리에서 팀 점수가 들어간다. 답 형식은 지문의 「결과 형식」 절을 따른다. 찍기(풀지 않고 값을 바꿔 가며 내기)는 금지다 — 팀·문항마다 FAIL 상한(get_problem에 적힌 횟수 — 기본 ${MAX_FAILS}번, 답 칸이 작은 문항은 1~3번)에 닿으면 더 낼 수 없고, 시상 전에 method와 세션 기록을 감사해 찍은 답은 0점 처리한다.`, inputSchema: { type: "object", properties: { id: { type: "string", description: "문항 번호. 예: p01" }, answer: { type: ["object", "array", "string", "number", "boolean"], description: "지문이 정한 형식의 답(JSON 객체·배열 또는 JSON 문자열)" }, method: { type: "string", description: "어떻게 풀었는지 한두 줄 — 쓴 도구·스크립트 경로·판단 근거. 감사용(채점에는 쓰지 않는다)" } }, required: ["id", "answer", "method"] } },
@@ -264,7 +283,8 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
       const list = problemsFor(team, user.uid).filter((p) => !args.only_open || p.status !== "solved");
 
       const s = teamScore(team);
-      const lines = list.map((p) => `${p.id} | ${p.difficulty}(${p.points}점) | ${p.status === "solved" ? `해결(${p.by})` : p.solvers.length ? `풀이 중: ${p.solvers.join(", ")}` : "남음"} | ${p.title} — ${p.ask}`);
+      const stateOf = (p) => [p.status === "solved" ? `해결(${p.solvedBy.join(", ") || p.by})` : "", p.solvers.length ? `풀이 중: ${p.solvers.join(", ")}` : "", p.mineSolved ? "나: 해결" : ""].filter(Boolean).join(" · ") || "남음";
+      const lines = list.map((p) => `${p.id} | ${p.difficulty}(${p.points}점) | ${stateOf(p)} | ${p.title} — ${p.ask}`);
       return text(`팀 ${team}(${TEAMS[team - 1].name}) ${s.points}점 · ${s.solved}문항 해결${closeAt() ? ` · 마감 ${closeAt()}` : ""}\n번호 | 난이도(배점) | 상태 | 제목 — 질문\n${lines.join("\n")}`);
     }
     if (name === "get_problem") {
@@ -272,9 +292,11 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
       const q = practice.byId.get(String(args.id ?? "").toLowerCase());
       if (!q) return text(`없는 문항 번호: ${args.id}`, true);
       const done = state.solved[k(team, q.id)];
+      const mineDone = state.personal[`${user.uid}:${q.id}`];
       startSolving(user, q.id);
       const others = solversOf(team, q.id).filter((x) => x.uid !== user.uid).map((x) => x.name);
-      const note = done ? `이미 팀에서 해결한 문항이에요(${done.name}). 다시 내도 점수는 그대로예요.` : `'지금 풀고 있는 사람'에 올렸어요.${others.length ? ` 같이 풀고 있는 팀원: ${others.join(", ")}` : ""}`;
+      const note = `'지금 풀고 있는 사람'에 올렸어요.${others.length ? ` 같이 풀고 있는 팀원: ${others.join(", ")}` : ""}` +
+        (mineDone ? " 나는 이미 이 문항을 해결했어요." : done ? ` 팀에서는 이미 해결한 문항이에요(${teamSolvers(team, q.id).map((x) => x.name).join(", ") || done.name}). 풀어 내면 팀 점수는 그대로지만 내 해결 기록이 남아요.` : "");
       const prompt = fs.readFileSync(path.join(practice.dir, q.folder, "prompt.md"), "utf8");
       const files = practice.filesOf(q.folder);
       const size = files.reduce((a, f) => a + f.size, 0);
@@ -304,7 +326,7 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
     if (name === "submit_answer") {
       const r = await submit(user, args.id, args.answer, args.method);
       if (r.error) return text(r.error, true);
-      const tail = r.fresh ? `팀 점수가 들어갔어요 → 팀 ${r.score.points}점 · ${r.score.solved}문항` : r.already ? "이미 팀에서 해결한 문항이라 점수는 그대로예요." : r.failsLeft > 0 ? `다시 낼 수 있어요(이 문항 남은 FAIL ${r.failsLeft}번). 같은 답을 다시 내지 말고 풀이부터 다시 보세요.` : "이 문항은 FAIL 상한에 닿아 더 낼 수 없어요.";
+      const tail = r.fresh ? `팀 점수가 들어갔어요 → 팀 ${r.score.points}점 · ${r.score.solved}문항` : r.already ? (r.mineFresh ? "팀에서 이미 해결한 문항이라 팀 점수는 그대로예요. 내 해결 기록은 남겼어요." : "이미 해결한 문항이라 점수·기록은 그대로예요.") : r.failsLeft > 0 ? `다시 낼 수 있어요(이 문항 남은 FAIL ${r.failsLeft}번). 같은 답을 다시 내지 말고 풀이부터 다시 보세요.` : "이 문항은 FAIL 상한에 닿아 더 낼 수 없어요.";
       return text(`${r.id}: ${r.result}\n${tail}`);
     }
     if (name === "stop_solving" || name === "release_problem") {

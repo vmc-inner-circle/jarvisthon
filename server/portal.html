@@ -104,13 +104,15 @@ window.solve = async (ev, id, on) => { ev?.stopPropagation(); await api("/api/so
 window.openD = async (id) => { openId = id; detail = await api("/api/problem/" + id); renderD(); };
 window.closeD = () => { openId = null; detail = null; renderD(); };
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeD(); });
+const who = (p) => esc((p.solvedBy && p.solvedBy.length ? p.solvedBy : [p.by]).join(", "));
+const btn = (p) => p.mine ? `<button class="act" onclick="solve(event,'${p.id}',false)">그만 풀기</button>` : `<button class="act primary" onclick="solve(event,'${p.id}',true)">${p.mineSolved ? "다시 풀기" : "나도 풀기"}</button>`;
 const chips = (p) => p.solvers.length ? `<div class="who-chips">${p.solvers.map((n) => `<span class="${p.mine && n === me.name ? "me" : ""}">${esc(n)}</span>`).join("")}</div>` : "";
 function renderD() {
   const ov = $("#ov"), dl = $("#dl");
   ov.className = dl.className = openId ? "on" : "";
   if (!openId || !detail) { dl.innerHTML = ""; return; }
   const d = detail, mb = d.size >= 1048576 ? `${(d.size / 1048576).toFixed(1)}MB` : `${Math.max(1, Math.round(d.size / 1024))}KB`;
-  const act = d.status === "solved" ? `<span class="st ok">해결 · ${esc(d.by)}</span>` : d.mine ? `<button class="act" onclick="solve(event,'${d.id}',false)">그만 풀기</button>` : `<button class="act primary" onclick="solve(event,'${d.id}',true)">나도 풀기</button>`;
+  const act = (d.status === "solved" ? `<span class="st ok">해결 · ${who(d)}</span>` : "") + btn(d);
   dl.innerHTML = `<button class="x" onclick="closeD()">✕</button>
     <div class="mute">${d.id}</div><h2>${badge(d.difficulty, d.points)} ${esc(d.title)}</h2>
     <p class="mute" style="margin:0 0 10px">${esc(d.ask)}</p>
@@ -153,8 +155,7 @@ function render() {
     h += `<div class="diff">${badge(d, ps[0].points)}<span class="mute">${ps.length}문항</span></div>`;
     for (const p of ps) {
       let st;
-      if (p.status === "solved") st = `<div class="st ok">해결 · ${esc(p.by)}</div>`;
-      else st = `<div class="right">${chips(p)}${p.mine ? `<button class="act" onclick="solve(event,'${p.id}',false)">그만 풀기</button>` : `<button class="act primary" onclick="solve(event,'${p.id}',true)">나도 풀기</button>`}</div>`;
+      st = `<div class="right">${p.status === "solved" ? `<div class="st ok" style="margin-bottom:6px">해결 · ${who(p)}</div>` : ""}${chips(p)}${btn(p)}</div>`;
       h += `<div class="p ${p.status}${p.mine ? " mine" : ""}" onclick="openD('${p.id}')"><div class="id">${p.id}</div><div><div class="t">${badge(p.difficulty, p.points)}${esc(p.title)}</div><div class="a">${esc(p.ask)}</div></div>${st}</div>`;
     }
   }
