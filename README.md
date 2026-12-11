@@ -46,6 +46,25 @@ npx github:vmc-inner-circle/jarvisthon
 - 디스코드에 연결된 런타임만 쓸 수 있다. 제출은 1초에 한 번.
 - **풀면 통과**(12/11): 따로 본 채점이 없다 — 풀이 시간 안에 여기서 받은 PASS가 곧 점수다. 사람이 만든 답·인증번호는 시상 전 세션 로그 감사로 0점 처리한다.
 
+## 자비스톤 포털 · MCP · 현황판 (12/11 — 행사 본 경로)
+
+12/11 싱크 5에서 참가 방식을 바꿨다: 디스코드 대신 **각자 쓰던 에이전트에 자비스톤 MCP만 붙여** 푼다. 위 런타임·디스코드 경로는 예비로 남는다.
+
+```
+참가자: vibemafiaclub.com/jarvisthon/mcp (구글 로그인 → 참가자 확인) ─서명 토큰→ jarvisthon.vibemafiaclub.com/portal
+        포털: 팔찌 색(TEAM 1~12) 고르기 · 팀 문제 목록 · 점유 · MCP 연결 명령(토큰 포함 주소)
+에이전트: claude mcp add --transport http jarvisthon "https://jarvisthon.vibemafiaclub.com/mcp?t=<토큰>"
+          codex mcp add jarvisthon --url "…"
+현장 화면: https://jarvisthon.vibemafiaclub.com/board (로그인 없음)
+```
+
+- MCP 도구: `list_problems` · `get_problem`(지문 + `curl | tar` 입력 받기 명령, 부르면 점유) · `submit_answer`(PASS·FAIL·FORMAT, PASS면 그 자리에서 팀 점수) · `release_problem`
+- 채점기는 연습 채점과 같다(풀면 통과). 팀·문항당 첫 PASS만 점수, 배점 왕초보 1 · 초급 3 · 중급 5 · 고급 7 · 초고급 10(`ARENA_POINTS` JSON으로 바꾼다)
+- 기록: `/data/arena.json`(팀·점유·해결) · `/data/practice.jsonl`(`source: "mcp"` — 시상 전 감사용 시각·사람·팀)
+- 토큰: www가 `JARVISTHON_ARENA_SECRET`(Vercel)으로 서명, 서버는 `ARENA_SECRET`(fly secrets, 같은 값)으로 확인. 만료 12/13 06:00
+- 마감: `curl -X POST https://jarvisthon.vibemafiaclub.com/api/admin/config -H "x-admin-key: $CHALLENGE_ADMIN_KEY" -d '{"closeAt":"2026-12-12T18:00:00+09:00"}'` — 현황판이 카운트다운하고, 그 뒤 제출을 닫는다
+- 로컬 시험: `node scripts/e2e-arena.js`(자동) · `--serve`(띄워 두고 포털·MCP 주소 출력)
+
 ## 운영진: 서버
 
 **운영 중: Fly.io app `jarvisthon`**(도쿄 nrt, shared-cpu-1x 512MB, 볼륨 `jarvisthon_data`→`/data`, 상시 1대) · 주소 `wss://jarvisthon.vibemafiaclub.com/runtime`(호스팅케이알 CNAME → `jarvisthon.fly.dev`) · Free 플랜(월 $5 사용량 안) · **행사 후 `fly apps destroy jarvisthon`**

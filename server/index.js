@@ -6,6 +6,7 @@ import { createHub } from "./hub.js";
 import { createDiscord } from "./discord.js";
 import { createPractice } from "./practice.js";
 import { createChallenge } from "./challenge.js";
+import { createArena } from "./arena.js";
 
 const PORT = Number(process.env.PORT || 8787);
 const token = process.env.DISCORD_TOKEN;
@@ -30,9 +31,19 @@ const practice = createPractice({
 });
 
 const challenge = createChallenge({ stateFile: path.join(dataDir, "challenge.json") });
+// 자비스톤 포털·MCP·현황판(12/11) — 토큰은 www /jarvisthon/mcp가 ARENA_SECRET으로 서명한다
+const arena = createArena({
+  practice,
+  stateFile: path.join(dataDir, "arena.json"),
+  logFile: path.join(dataDir, "practice.jsonl"),
+  secret: process.env.ARENA_SECRET,
+  adminKey: process.env.ARENA_ADMIN_KEY || process.env.CHALLENGE_ADMIN_KEY,
+  baseUrl: process.env.PUBLIC_URL || "https://jarvisthon.vibemafiaclub.com",
+});
 
 const server = http.createServer(async (req, res) => {
   if (await challenge(req, res)) return;
+  if (await arena(req, res)) return;
   if (await practice(req, res)) return;
   if (req.url === "/health") {
     res.writeHead(200, { "content-type": "application/json" });

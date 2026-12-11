@@ -1,0 +1,318 @@
+// 자비스톤 포털·MCP·현황판 (12/11 싱크 5 최수민 — 디스코드 대신 각자 쓰던 에이전트에 MCP만 붙여 푼다)
+// - 참가자는 vibemafiaclub.com/jarvisthon/mcp 에서 구글 로그인 → 서명된 토큰을 받아 /portal 로 온다(www와 ARENA_SECRET 공유)
+// - /portal: 팔찌 색(팀) 고르기 · 팀 문제 목록 · 점유(같은 팀 중복 풀이 방지) · MCP 연결 명령
+// - /mcp: Streamable HTTP(무상태 JSON-RPC) — list_problems · get_problem · submit_answer · release_problem
+// - /board: 행사장 화면 — 팀 점수·최근 해결·마감 카운트다운
+// 채점은 practice.js의 연습 채점기를 그대로 쓴다(12/11 "풀면 통과" — 연습 입력 PASS가 곧 점수, REQUIREMENTS §0)
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+// 팔찌 12색(context-hub sessions/261212_session8/wristband/build.py T4와 같은 순서)
+export const TEAMS = [
+  ["빨강", "#FF4545"], ["노랑", "#FFE84A"], ["초록", "#2FD35F"], ["하늘", "#5CC8FF"], ["파랑", "#3D6BFF"], ["보라", "#A070FF"],
+  ["분홍", "#FF6FBF"], ["흰색", "#F4F4F4"], ["민트", "#3DE8C8"], ["빨강주황", "#FF6A2B"], ["라임", "#C8F03C"], ["갈색", "#C8905A"],
+].map(([name, color], i) => ({ no: i + 1, name, color }));
+// 배점 — REQUIREMENTS §7 12/10 숫자 안(조명근). 확정되면 ARENA_POINTS(JSON)로 바꾼다
+const POINTS = { 왕초보: 1, 초급: 3, 중급: 5, 고급: 7, 초고급: 10, ...JSON.parse(process.env.ARENA_POINTS || "{}") };
+const ORDER = ["왕초보", "초급", "중급", "고급", "초고급"];
+const MIN_GAP_MS = 1000;
+const MAX_BODY = 2 * 1024 * 1024;
+
+export function signToken(secret, payload) {
+  const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
+  const sig = crypto.createHmac("sha256", secret).update(body).digest("base64url");
+  return `${body}.${sig}`;
+}
+export function verifyToken(secret, token) {
+  if (!secret || typeof token !== "string") return null;
+  const [body, sig] = token.split(".");
+  if (!body || !sig) return null;
+  const want = crypto.createHmac("sha256", secret).update(body).digest("base64url");
+  if (sig.length !== want.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(want))) return null;
+  try {
+    const p = JSON.parse(Buffer.from(body, "base64url").toString());
+    if (!p.uid || (p.exp && Date.now() > p.exp)) return null;
+    return p;
+  } catch {
+    return null;
+  }
+}
+
+export function createArena({ practice, stateFile, logFile, secret, adminKey, baseUrl, log = console.log }) {
+  const state = load();
+  const lastSubmit = new Map();
+  let saveTimer = null;
+
+  function load() {
+    try {
+      return { teams: {}, claims: {}, solved: {}, events: [], config: {}, ...JSON.parse(fs.readFileSync(stateFile, "utf8")) };
+    } catch {
+      return { teams: {}, claims: {}, solved: {}, events: [], config: {} };
+    }
+  }
+  function save() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => fs.writeFile(stateFile, JSON.stringify(state), () => {}), 200);
+  }
+  const closeAt = () => state.config.closeAt || process.env.ARENA_CLOSE_AT || null;
+  const isClosed = () => !!closeAt() && Date.now() >= Date.parse(closeAt());
+  const pointsOf = (q) => POINTS[q.difficulty] ?? 1;
+  const teamOf = (uid) => state.teams[uid]?.team ?? null;
+  const k = (team, id) => `${team}:${id}`;
+
+  function problemsFor(team, uid) {
+    return practice.index.map((q) => {
+      const s = team ? state.solved[k(team, q.id)] : null;
+      const c = team ? state.claims[k(team, q.id)] : null;
+      return {
+        id: q.id, title: q.title, ask: q.ask, difficulty: q.difficulty, points: pointsOf(q),
+        status: s ? "solved" : c ? (c.uid === uid ? "mine" : "claimed") : "open",
+        by: s?.name ?? c?.name ?? null,
+      };
+    });
+  }
+
+  function claim(user, id, force = false) {
+    const team = teamOf(user.uid);
+    const key = k(team, id);
+    if (state.solved[key]) return { ok: false, reason: "solved", by: state.solved[key].name };
+    const c = state.claims[key];
+    if (c && c.uid !== user.uid && !force) return { ok: false, reason: "claimed", by: c.name };
+    state.claims[key] = { uid: user.uid, name: user.name, at: new Date().toISOString() };
+    save();
+    return { ok: true };
+  }
+  function release(user, id) {
+    const key = k(teamOf(user.uid), id);
+    if (state.claims[key]?.uid !== user.uid) return;
+    delete state.claims[key];
+    save();
+  }
+
+  function teamScore(team) {
+    let points = 0, solved = 0;
+    const byDiff = Object.fromEntries(ORDER.map((d) => [d, 0]));
+    for (const [key, s] of Object.entries(state.solved)) {
+      if (!key.startsWith(`${team}:`)) continue;
+      points += s.points; solved += 1;
+      if (s.difficulty in byDiff) byDiff[s.difficulty] += 1;
+    }
+    return { points, solved, byDiff };
+  }
+
+  async function submit(user, id, answer) {
+    const team = teamOf(user.uid);
+    if (!team) return { error: "포털에서 팀(팔찌 색)을 먼저 골라 주세요" };
+    if (isClosed()) return { error: "제출이 마감됐어요" };
+    const q = practice.byId.get(String(id ?? "").toLowerCase());
+    if (!q) return { error: `없는 문항 번호: ${id}` };
+    if (Date.now() - (lastSubmit.get(user.uid) ?? 0) < MIN_GAP_MS) return { error: "1초에 한 번만 낼 수 있어요. 잠시 뒤 다시 내 주세요" };
+    lastSubmit.set(user.uid, Date.now());
+    const submission = typeof answer === "string" ? answer : JSON.stringify(answer);
+    if (submission.length > MAX_BODY) return { error: "답이 너무 커요" };
+    const t0 = Date.now();
+    const r = await practice.grade(q, submission, user.name);
+    const key = k(team, q.id);
+    let fresh = false;
+    if (r.word === "PASS" && !state.solved[key] && !isClosed()) {
+      state.solved[key] = { uid: user.uid, name: user.name, at: new Date().toISOString(), points: pointsOf(q), difficulty: q.difficulty };
+      delete state.claims[key];
+      state.events.push({ at: state.solved[key].at, team, id: q.id, title: q.title, difficulty: q.difficulty, points: pointsOf(q), name: user.name });
+      if (state.events.length > 500) state.events.splice(0, state.events.length - 500);
+      fresh = true;
+      save();
+    }
+    fs.appendFile(logFile, JSON.stringify({ at: new Date().toISOString(), source: "mcp", id: q.id, result: r.word, ms: Date.now() - t0, user: user.name, uid: user.uid, team, detail: r.detail }) + "\n", () => {});
+    log(`arena ${q.id} ${r.word} team${team} ${user.name}`);
+    return { id: q.id, result: r.word, fresh, already: r.word === "PASS" && !fresh, score: teamScore(team) };
+  }
+
+  function board() {
+    const solvedIds = new Set(Object.keys(state.solved).map((key) => key.split(":")[1]));
+    const members = {};
+    for (const t of Object.values(state.teams)) (members[t.team] ??= []).push(t.name);
+    const teams = TEAMS.filter((t) => members[t.no]?.length || Object.keys(state.solved).some((key) => key.startsWith(`${t.no}:`)))
+      .map((t) => ({ ...t, members: members[t.no] ?? [], ...teamScore(t.no) }))
+      .sort((a, b) => b.points - a.points || b.solved - a.solved || a.no - b.no);
+    const total = practice.index.length;
+    const byDiff = ORDER.map((d) => ({ difficulty: d, points: POINTS[d], total: practice.index.filter((q) => q.difficulty === d).length, solvedByAny: practice.index.filter((q) => q.difficulty === d && solvedIds.has(q.id)).length }));
+    return { now: new Date().toISOString(), closeAt: closeAt(), closed: isClosed(), total, unsolvedByAll: total - solvedIds.size, byDiff, teams, recent: state.events.slice(-12).reverse() };
+  }
+
+  const mcpUrl = (token) => `${baseUrl}/mcp?t=${token}`;
+
+  // ── MCP ──────────────────────────────────────────────
+  const TOOLS = [
+    { name: "list_problems", description: "자비스톤 문항 목록과 우리 팀 진행 상태(해결·점유·남음). 무엇을 풀지 고를 때 부른다.", inputSchema: { type: "object", properties: { only_open: { type: "boolean", description: "true면 팀이 아직 안 푼·아무도 안 잡은 문항만" } } } },
+    { name: "get_problem", description: "문항 하나의 지문과 입력 파일 받는 명령을 돌려준다. 부르면 그 문항을 내가 점유한다(팀원이 같은 문항을 중복으로 풀지 않게). 입력은 돌려준 curl 명령을 셸에서 실행해 받는다.", inputSchema: { type: "object", properties: { id: { type: "string", description: "문항 번호. 예: p01" } }, required: ["id"] } },
+    { name: "submit_answer", description: "답을 채점한다. 결과는 PASS·FAIL·FORMAT 한 단어(정답·틀린 이유는 주지 않는다). PASS면 그 자리에서 팀 점수가 들어간다. 답 형식은 지문의 「제출」 절을 따른다.", inputSchema: { type: "object", properties: { id: { type: "string", description: "문항 번호. 예: p01" }, answer: { description: "지문이 정한 형식의 답(JSON 객체·배열 또는 JSON 문자열)" } }, required: ["id", "answer"] } },
+    { name: "release_problem", description: "점유한 문항을 놓는다(포기하거나 다른 팀원에게 넘길 때).", inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
+  ];
+  const text = (t, isError = false) => ({ content: [{ type: "text", text: t }], ...(isError ? { isError: true } : {}) });
+
+  async function callTool(user, token, name, args = {}) {
+    const team = teamOf(user.uid);
+    const needTeam = () => text(`아직 팀이 없어요. 포털에서 팔찌 색(팀)을 먼저 골라 주세요: ${baseUrl}/portal`, true);
+    if (name === "list_problems") {
+      if (!team) return needTeam();
+      const list = problemsFor(team, user.uid).filter((p) => !args.only_open || p.status === "open");
+      const mark = { solved: "해결", mine: "내가 점유", claimed: "점유", open: "남음" };
+      const s = teamScore(team);
+      const lines = list.map((p) => `${p.id} | ${p.difficulty}(${p.points}점) | ${mark[p.status]}${p.by && p.status !== "mine" ? `(${p.by})` : ""} | ${p.title} — ${p.ask}`);
+      return text(`팀 ${team}(${TEAMS[team - 1].name}) ${s.points}점 · ${s.solved}문항 해결${closeAt() ? ` · 마감 ${closeAt()}` : ""}\n번호 | 난이도(배점) | 상태 | 제목 — 질문\n${lines.join("\n")}`);
+    }
+    if (name === "get_problem") {
+      if (!team) return needTeam();
+      const q = practice.byId.get(String(args.id ?? "").toLowerCase());
+      if (!q) return text(`없는 문항 번호: ${args.id}`, true);
+      const c = claim(user, q.id);
+      const note = c.ok ? "이 문항을 점유했어요." : c.reason === "solved" ? `이미 팀에서 해결한 문항이에요(${c.by}). 다시 내도 점수는 그대로예요.` : `팀원 ${c.by}님이 점유 중인 문항이에요 — 중복으로 풀고 있는지 팀과 확인하세요.`;
+      const prompt = fs.readFileSync(path.join(practice.dir, q.folder, "prompt.md"), "utf8");
+      const files = practice.filesOf(q.folder);
+      const size = files.reduce((a, f) => a + f.size, 0);
+      const dest = `problems/${q.folder}`;
+      const cmd = `mkdir -p ${dest} && curl -sfL "${baseUrl}/api/bundle/${q.folder}?t=${token}" | tar -x -C ${dest}`;
+      const preview = files.slice(0, 15).map((f) => `- input/${f.path} (${f.size}B)`).join("\n");
+      return text(
+        `# ${q.id} ${q.title} — ${q.difficulty}(${pointsOf(q)}점)\n${note}\n\n## 입력 받기\n입력 파일 ${files.length}개(${(size / 1048576).toFixed(1)}MB). 셸에서 실행하면 ${dest}/ 아래에 prompt.md와 input/이 풀린다:\n\n    ${cmd}\n\n${preview}${files.length > 15 ? `\n- … 외 ${files.length - 15}개` : ""}\n\n## 지문 (prompt.md)\n${prompt}\n\n## 제출\nsubmit_answer(id="${q.id}", answer=<지문의 형식대로>)`,
+      );
+    }
+    if (name === "submit_answer") {
+      const r = await submit(user, args.id, args.answer);
+      if (r.error) return text(r.error, true);
+      const tail = r.fresh ? `팀 점수가 들어갔어요 → 팀 ${r.score.points}점 · ${r.score.solved}문항` : r.already ? "이미 팀에서 해결한 문항이라 점수는 그대로예요." : "다시 시도할 수 있어요.";
+      return text(`${r.id}: ${r.result}\n${tail}`);
+    }
+    if (name === "release_problem") {
+      if (!team) return needTeam();
+      release(user, String(args.id ?? "").toLowerCase());
+      return text(`${args.id} 점유를 놓았어요.`);
+    }
+    return text(`없는 도구: ${name}`, true);
+  }
+
+  async function rpc(user, token, m) {
+    const ok = (result) => ({ jsonrpc: "2.0", id: m.id, result });
+    const err = (code, message) => ({ jsonrpc: "2.0", id: m.id ?? null, error: { code, message } });
+    if (m.id === undefined) return null; // 알림(notifications/*)
+    if (m.method === "initialize") {
+      const v = ["2025-06-18", "2025-03-26", "2024-11-05"].includes(m.params?.protocolVersion) ? m.params.protocolVersion : "2025-06-18";
+      return ok({
+        protocolVersion: v, capabilities: { tools: {} }, serverInfo: { name: "jarvisthon", version: "1.0.0" },
+        instructions: "자비스톤 문항을 풀고 내는 MCP. list_problems로 고르고, get_problem으로 지문·입력을 받고(점유), submit_answer로 낸다. 결과는 PASS·FAIL·FORMAT 한 단어.",
+      });
+    }
+    if (m.method === "ping") return ok({});
+    if (m.method === "tools/list") return ok({ tools: TOOLS });
+    if (m.method === "tools/call") return ok(await callTool(user, token, m.params?.name, m.params?.arguments ?? {}));
+    if (m.method === "resources/list") return ok({ resources: [] });
+    if (m.method === "prompts/list") return ok({ prompts: [] });
+    return err(-32601, `없는 메서드: ${m.method}`);
+  }
+
+  // ── HTTP ─────────────────────────────────────────────
+  const json = (res, code, body) => {
+    res.writeHead(code, { "content-type": "application/json; charset=utf-8", "access-control-allow-origin": "*" });
+    res.end(JSON.stringify(body));
+  };
+  const page = (res, file) => {
+    res.writeHead(200, { "content-type": "text/html; charset=utf-8", "cache-control": "no-store" });
+    res.end(fs.readFileSync(path.join(HERE, file)));
+  };
+  async function readJson(req) {
+    let body = "";
+    for await (const chunk of req) {
+      body += chunk;
+      if (body.length > MAX_BODY + 4096) throw new Error("too big");
+    }
+    return body ? JSON.parse(body) : {};
+  }
+  function auth(req, url) {
+    const h = req.headers.authorization ?? "";
+    const token = url.searchParams.get("t") || (h.startsWith("Bearer ") ? h.slice(7) : "");
+    const user = verifyToken(secret, token);
+    return user ? { user: { uid: user.uid, name: String(user.name || "참가자").slice(0, 40) }, token } : null;
+  }
+
+  return async function handle(req, res) {
+    const url = new URL(req.url, "http://x");
+    const p = url.pathname;
+    if (p === "/portal" || p === "/portal/") return page(res, "portal.html"), true;
+    if (p === "/board" || p === "/board/") return page(res, "board.html"), true;
+    if (p === "/api/board" && req.method === "GET") return json(res, 200, board()), true;
+    if (p === "/api/teams" && req.method === "GET") return json(res, 200, TEAMS), true;
+
+    if (p === "/api/admin/config" && req.method === "POST") {
+      if (!adminKey || req.headers["x-admin-key"] !== adminKey) return json(res, 401, { error: "관리자 키" }), true;
+      const b = await readJson(req).catch(() => ({}));
+      if ("closeAt" in b) state.config.closeAt = b.closeAt || null;
+      save();
+      return json(res, 200, { config: state.config }), true;
+    }
+
+    if (p === "/mcp") {
+      if (req.method !== "POST") return res.writeHead(405, { allow: "POST" }).end(), true;
+      const a = auth(req, url);
+      if (!a) return json(res, 401, { jsonrpc: "2.0", id: null, error: { code: -32001, message: "자비스톤 포털에서 받은 MCP 주소(토큰 포함)로 연결해 주세요" } }), true;
+      let msg;
+      try {
+        msg = await readJson(req);
+      } catch {
+        return json(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } }), true;
+      }
+      const list = Array.isArray(msg) ? msg : [msg];
+      const out = (await Promise.all(list.map((m) => rpc(a.user, a.token, m)))).filter(Boolean);
+      if (!out.length) return res.writeHead(202).end(), true;
+      return json(res, 200, Array.isArray(msg) ? out : out[0]), true;
+    }
+
+    const bm = p.match(/^\/api\/bundle\/([^/]+)$/);
+    if (bm && req.method === "GET") {
+      if (!auth(req, url)) return json(res, 401, { error: "토큰" }), true;
+      const q = practice.index.find((x) => x.folder === bm[1]);
+      if (!q) return json(res, 404, { error: "없는 문항" }), true;
+      res.writeHead(200, { "content-type": "application/x-tar" });
+      const tar = spawn("tar", ["-c", "-C", path.join(practice.dir, q.folder), "prompt.md", "input"]);
+      tar.stdout.pipe(res);
+      tar.on("error", () => res.end());
+      return true;
+    }
+
+    if (!p.startsWith("/api/")) return false;
+    const a = auth(req, url);
+    if (!a) return json(res, 401, { error: "로그인이 만료됐어요. vibemafiaclub.com/jarvisthon/mcp 에서 다시 들어와 주세요" }), true;
+    const { user, token } = a;
+
+    if (p === "/api/me" && req.method === "GET") {
+      const team = teamOf(user.uid);
+      return json(res, 200, { name: user.name, team, teamInfo: team ? TEAMS[team - 1] : null, score: team ? teamScore(team) : null, mcpUrl: mcpUrl(token), closeAt: closeAt(), closed: isClosed() }), true;
+    }
+    if (p === "/api/team" && req.method === "POST") {
+      const { team } = await readJson(req).catch(() => ({}));
+      if (!TEAMS.some((t) => t.no === Number(team))) return json(res, 400, { error: "1~12 중 하나" }), true;
+      const prev = teamOf(user.uid);
+      if (prev && prev !== Number(team)) for (const [key, c] of Object.entries(state.claims)) if (c.uid === user.uid) delete state.claims[key];
+      state.teams[user.uid] = { team: Number(team), name: user.name, at: new Date().toISOString() };
+      save();
+      return json(res, 200, { team: Number(team) }), true;
+    }
+    if (p === "/api/problems" && req.method === "GET") {
+      const team = teamOf(user.uid);
+      if (!team) return json(res, 409, { error: "팀을 먼저 골라 주세요" }), true;
+      return json(res, 200, { problems: problemsFor(team, user.uid), score: teamScore(team), members: Object.values(state.teams).filter((t) => t.team === team).map((t) => t.name) }), true;
+    }
+    if ((p === "/api/claim" || p === "/api/release") && req.method === "POST") {
+      if (!teamOf(user.uid)) return json(res, 409, { error: "팀을 먼저 골라 주세요" }), true;
+      const { id, force } = await readJson(req).catch(() => ({}));
+      const q = practice.byId.get(String(id ?? "").toLowerCase());
+      if (!q) return json(res, 404, { error: "없는 문항" }), true;
+      if (p === "/api/release") return release(user, q.id), json(res, 200, { ok: true }), true;
+      return json(res, 200, claim(user, q.id, !!force)), true;
+    }
+    return json(res, 404, { error: "없는 주소" }), true;
+  };
+}
