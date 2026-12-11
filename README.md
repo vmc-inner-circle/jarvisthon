@@ -52,9 +52,9 @@ npx github:vmc-inner-circle/jarvisthon
 
 ```
 참가자: vibemafiaclub.com/jarvisthon/mcp (구글 로그인 → 참가자 확인) ─서명 토큰→ jarvisthon.vibemafiaclub.com/portal
-        포털: 팔찌 색(TEAM 1~12) 고르기 · 팀 문제 목록 · 문제 상세(지문) · 지금 풀고 있는 사람 · MCP 연결 명령(토큰 포함 주소)
-에이전트: claude mcp add --transport http jarvisthon "https://jarvisthon.vibemafiaclub.com/mcp?t=<토큰>"
-          codex mcp add jarvisthon --url "…"
+        포털: 팔찌 색(TEAM 1~12) 고르기 · 팀 문제 목록 · 문제 상세(지문) · 지금 풀고 있는 사람 · MCP 연결 안내문(토큰 포함 주소)
+에이전트: 포털 안내문을 그대로 붙여 넣는다 — "https://jarvisthon.vibemafiaclub.com/mcp?t=<토큰>\n\n위 링크의 MCP를 연결해줘"
+          (에이전트가 스스로 claude mcp add·codex mcp add 등을 실행한다)
 현장 화면: https://jarvisthon.vibemafiaclub.com/board (로그인 없음)
 ```
 
