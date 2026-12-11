@@ -25,6 +25,8 @@
   pre { background:#0B0B0F; border:1px solid var(--line); border-radius:10px; padding:10px 12px; white-space:pre-wrap; word-break:break-all; margin:6px 0 }
   .row-copy { display:flex; gap:8px; align-items:flex-start }
   .row-copy pre { flex:1 }
+  .conn { margin-left:8px; font-size:12px; font-weight:600; color:#8A8A96 }
+  .conn.ok { color:#2BD96B }
   button.copy, button.act { border:1px solid var(--line); background:#22222A; color:#EDEDF2; border-radius:8px; padding:7px 10px; font:inherit; font-size:13px; cursor:pointer; white-space:nowrap }
   button.act.primary { background:var(--team); color:#111; border-color:transparent; font-weight:700 }
   .tabs { display:flex; gap:6px; margin-bottom:10px; flex-wrap:wrap }
@@ -138,7 +140,7 @@ function render() {
   const s = data.score;
   const ask = `${me.mcpUrl}\n\n위 링크의 MCP를 연결해줘`;
   h += `<div class="card"><div class="score"><b>${s.points}점</b><span>${s.solved}문항 해결</span><span class="mute">팀원: ${data.members.map(esc).join(", ")}</span>${me.closeAt ? `<span class="mute">마감 ${new Date(me.closeAt).toLocaleTimeString("ko-KR",{hour:"2-digit",minute:"2-digit"})}</span>` : ""}${me.closed ? `<span class="chip" style="background:#FF4545">마감</span>` : ""}</div></div>`;
-  h += `<div class="card"><details ${s.solved ? "" : "open"}><summary>내 에이전트에 MCP 연결하기</summary>
+  h += `<div class="card"><details ${me.mcp ? "" : "open"}><summary>내 에이전트에 MCP 연결하기 ${me.mcp ? `<span class="conn ok">● 연결됨${me.mcp.client ? ` · ${esc(me.mcp.client)}` : ""}</span>` : `<span class="conn">○ 아직 연결 전</span>`}</summary>
     <p class="mute">아래 글을 그대로 복사해 쓰던 에이전트(Claude Code·Codex 등)에 붙여 넣으세요. 링크에는 내 로그인 토큰이 들어 있어요 — 남에게 주지 마세요. 연결한 뒤 에이전트에게 "자비스톤 문제 목록 보여 줘"라고 해 보세요.</p>
     <div class="row-copy"><pre id="c1">${esc(ask)}</pre><button class="copy" onclick="copyFrom(this,'c1')">복사</button></div>
   </details></div>`;

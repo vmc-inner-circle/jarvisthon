@@ -33,11 +33,13 @@ if (process.argv.includes("--serve")) {
 
   ok((await call("/api/me", "bad")).status === 401, "잘못된 토큰 401");
   ok((await call("/api/me", A)).j.team === null, "처음엔 팀 없음");
+  ok((await call("/api/me", A)).j.mcp === null, "MCP 연결 전엔 '연결됨' 없음");
   const noTeam = await mcp(A, "tools/call", { name: "list_problems", arguments: {} });
   ok(noTeam.result.isError && /팀/.test(noTeam.result.content[0].text), "팀 없으면 MCP가 포털로 안내");
   await call("/api/team", A, { team: 3 }); await call("/api/team", B, { team: 3 });
   const init = await mcp(A, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "0" } });
   ok(init.result?.serverInfo?.name === "jarvisthon", "initialize");
+  ok((await call("/api/me", A)).j.mcp?.client === "t", "MCP 연결 뒤 포털에 '연결됨 · 클라이언트 이름'");
   const tl = await mcp(A, "tools/list", {});
   ok(tl.result.tools.length === 5 && tl.result.tools.some((t) => t.name === "stop_solving") && !tl.result.tools.some((t) => t.name === "release_problem"), "tools/list 5개");
   const gp = await mcp(A, "tools/call", { name: "get_problem", arguments: { id: "p01" } });

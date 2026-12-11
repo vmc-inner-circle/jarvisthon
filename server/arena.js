@@ -53,13 +53,13 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
 
   function load() {
     try {
-      const st = { teams: {}, solving: {}, solved: {}, events: [], config: {}, ...JSON.parse(fs.readFileSync(stateFile, "utf8")) };
+      const st = { teams: {}, solving: {}, solved: {}, events: [], config: {}, mcp: {}, ...JSON.parse(fs.readFileSync(stateFile, "utf8")) };
       // 옛 점유(claims) 기록은 '풀고 있는 사람'으로 옮긴다
       for (const [key, c] of Object.entries(st.claims ?? {})) (st.solving[key] ??= {})[c.uid] = { name: c.name, at: c.at };
       delete st.claims;
       return st;
     } catch {
-      return { teams: {}, solving: {}, solved: {}, events: [], config: {} };
+      return { teams: {}, solving: {}, solved: {}, events: [], config: {}, mcp: {} };
     }
   }
   function save() {
@@ -342,6 +342,12 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
         return json(res, 400, { jsonrpc: "2.0", id: null, error: { code: -32700, message: "parse error" } }), true;
       }
       const list = Array.isArray(msg) ? msg : [msg];
+      // 포털 '연결됨' 표시용 — 이 사람 토큰으로 MCP 요청이 온 마지막 시각·클라이언트 이름
+      const init = list.find((m) => m?.method === "initialize");
+      const prev = state.mcp[a.user.uid];
+      const client = String(init?.params?.clientInfo?.name ?? prev?.client ?? "").slice(0, 40) || null;
+      state.mcp[a.user.uid] = { at: new Date().toISOString(), client };
+      if (init || !prev || Date.now() - Date.parse(prev.at) > 30000) save();
       const out = (await Promise.all(list.map((m) => rpc(a.user, a.token, m)))).filter(Boolean);
       if (!out.length) return res.writeHead(202).end(), true;
       return json(res, 200, Array.isArray(msg) ? out : out[0]), true;
@@ -386,7 +392,7 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
 
     if (p === "/api/me" && req.method === "GET") {
       const team = teamOf(user.uid);
-      return json(res, 200, { name: user.name, team, teamInfo: team ? TEAMS[team - 1] : null, score: team ? teamScore(team) : null, mcpUrl: mcpUrl(token), closeAt: closeAt(), closed: isClosed() }), true;
+      return json(res, 200, { name: user.name, team, teamInfo: team ? TEAMS[team - 1] : null, score: team ? teamScore(team) : null, mcpUrl: mcpUrl(token), mcp: state.mcp[user.uid] ?? null, closeAt: closeAt(), closed: isClosed() }), true;
     }
     if (p === "/api/team" && req.method === "POST") {
       const { team } = await readJson(req).catch(() => ({}));
