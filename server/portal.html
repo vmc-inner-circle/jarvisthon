@@ -30,7 +30,9 @@
   .tabs { display:flex; gap:6px; margin-bottom:10px; flex-wrap:wrap }
   .tabs button { border:1px solid var(--line); background:transparent; color:var(--mute); border-radius:999px; padding:6px 12px; font:inherit; font-size:13px; cursor:pointer }
   .tabs button.on { color:#111; background:#EDEDF2 }
-  .diff { margin:16px 0 6px; font-size:13px; color:var(--mute); font-weight:700 }
+  .diff { margin:18px 0 8px; font-size:15px; font-weight:800; display:flex; align-items:center; gap:8px }
+  .dg { display:inline-block; border:1.5px solid; border-radius:6px; padding:1px 7px; font-size:12px; font-weight:800; white-space:nowrap }
+  .p .t .dg { margin-right:6px; vertical-align:1px }
   .p { display:grid; grid-template-columns:52px 1fr auto; gap:10px; align-items:center; padding:10px 12px; border:1px solid var(--line); border-radius:10px; margin-bottom:6px; background:#131318 }
   .p .id { font-family:"SF Mono",Menlo,monospace; color:var(--mute); font-size:13px }
   .p .t { font-weight:700; font-size:14px }
@@ -50,6 +52,8 @@
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
 const ORDER = ["왕초보","초급","중급","고급","초고급"];
+const DIFF = { 왕초보:"#8FD18F", 초급:"#5CC8FF", 중급:"#FFB020", 고급:"#FF6A2B", 초고급:"#FF4545" };
+const badge = (d, pts) => `<span class="dg" style="color:${DIFF[d]};border-color:${DIFF[d]}">${d}${pts != null ? ` · ${pts}점` : ""}</span>`;
 let token = null, me = null, teams = [], data = null, tab = "open";
 
 const m = location.hash.match(/t=([^&]+)/);
@@ -107,14 +111,14 @@ function render() {
   for (const d of ORDER) {
     const ps = list.filter((p) => p.difficulty === d);
     if (!ps.length) continue;
-    h += `<div class="diff">${d} · ${ps[0].points}점</div>`;
+    h += `<div class="diff">${badge(d, ps[0].points)}<span class="mute">${ps.length}문항</span></div>`;
     for (const p of ps) {
       let st;
       if (p.status === "solved") st = `<div class="st ok">해결 · ${esc(p.by)}</div>`;
       else if (p.status === "mine") st = `<button class="act" onclick="releaseP('${p.id}')">놓기</button>`;
       else if (p.status === "claimed") st = `<div class="st">${esc(p.by)} 풀이 중<br><button class="act" style="margin-top:4px" onclick="claimP('${p.id}')">가져오기</button></div>`;
       else st = `<button class="act primary" onclick="claimP('${p.id}')">내가 풀게요</button>`;
-      h += `<div class="p ${p.status}"><div class="id">${p.id}</div><div><div class="t">${esc(p.title)}</div><div class="a">${esc(p.ask)}</div></div>${st}</div>`;
+      h += `<div class="p ${p.status}"><div class="id">${p.id}</div><div><div class="t">${badge(p.difficulty, p.points)}${esc(p.title)}</div><div class="a">${esc(p.ask)}</div></div>${st}</div>`;
     }
   }
   if (!list.length) h += `<div class="msg">해당하는 문항이 없어요</div>`;
