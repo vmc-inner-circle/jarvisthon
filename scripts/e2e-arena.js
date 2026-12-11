@@ -39,15 +39,22 @@ if (process.argv.includes("--serve")) {
   const init = await mcp(A, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "0" } });
   ok(init.result?.serverInfo?.name === "jarvisthon", "initialize");
   const tl = await mcp(A, "tools/list", {});
-  ok(tl.result.tools.length === 5, "tools/list 5개");
+  ok(tl.result.tools.length === 5 && tl.result.tools.some((t) => t.name === "stop_solving") && !tl.result.tools.some((t) => t.name === "release_problem"), "tools/list 5개");
   const gp = await mcp(A, "tools/call", { name: "get_problem", arguments: { id: "p01" } });
-  ok(/점유했어요/.test(gp.result.content[0].text), "get_problem이 점유");
+  ok(/풀고 있는 사람/.test(gp.result.content[0].text), "get_problem이 풀이 중 표시");
   const pb = (await call("/api/problems", B)).j.problems.find((p) => p.id === "p01");
-  ok(pb.status === "claimed" && pb.by === "수민", "팀원 화면에 점유자 표시");
+  ok(pb.status === "open" && pb.solvers.join() === "수민" && !pb.mine, "팀원 화면에 풀고 있는 사람 표시");
+  const gpB = await mcp(B, "tools/call", { name: "get_problem", arguments: { id: "p01" } });
+  ok(/같이 풀고 있는 팀원: 수민/.test(gpB.result.content[0].text), "여럿이 같이 풀 수 있다(점유 없음)");
+  ok((await call("/api/problems", A)).j.problems.find((p) => p.id === "p01").solvers.length === 2, "풀고 있는 사람 2명");
+  const det = (await call("/api/problem/p01", A)).j;
+  ok(det.prompt.length > 50 && det.fileCount > 0 && det.mine === true, "포털 상세(지문·파일 목록)");
+  await call("/api/solving", B, { id: "p01", on: false });
+  ok((await call("/api/problems", A)).j.problems.find((p) => p.id === "p01").solvers.join() === "수민", "그만 풀기");
   ok(!/curl/.test(gp.result.content[0].text) && /get_assets/.test(gp.result.content[0].text), "get_problem은 받기 명령 없이 get_assets로 안내");
   const ga = await mcp(B, "tools/call", { name: "get_assets", arguments: { id: "p01" } });
   ok(!/t=/.test(ga.result.content[0].text.match(/^ {4}(.+)$/m)[1]) && !ga.result.content[0].text.includes(A), "받기 명령에 참가자 토큰이 없다");
-  ok((await call("/api/problems", B)).j.problems.find((p) => p.id === "p01").by === "수민", "get_assets는 점유하지 않는다");
+  ok((await call("/api/problems", B)).j.problems.find((p) => p.id === "p01").solvers.join() === "수민", "get_assets는 풀이 목록에 올리지 않는다");
   const sh = (c) => promisify(exec)(c, { cwd: tmp, shell: "/bin/sh" }); // 같은 프로세스의 서버가 응답해야 해서 비동기로
   await Promise.all([sh(ga.result.content[0].text.match(/^ {4}(mkdir .+)$/m)[1]), sh(ga.result.content[0].text.match(/^ {4}(mkdir .+)$/m)[1].replaceAll("problems/", "again/"))]);
   const dir = path.join(tmp, "problems/p01-overdue-ledger");
@@ -71,7 +78,8 @@ if (process.argv.includes("--serve")) {
   ok(/p01: PASS/.test(good.result.content[0].text) && /1점/.test(good.result.content[0].text), "맞는 답 → PASS·팀 점수");
   const b = (await call("/api/board", "")).j;
   ok(b.teams[0].no === 3 && b.teams[0].points === 1 && b.recent[0].id === "p01", "현황판 반영");
-  ok((await call("/api/problems", B)).j.problems.find((p) => p.id === "p01").status === "solved", "팀원 화면에 해결 표시");
+  const solvedRow = (await call("/api/problems", B)).j.problems.find((p) => p.id === "p01");
+  ok(solvedRow.status === "solved" && solvedRow.solvers.length === 0, "팀원 화면에 해결 표시·풀이 목록 비움");
   await fetch(base + "/api/admin/config", { method: "POST", headers: { "x-admin-key": "adm" }, body: JSON.stringify({ closeAt: new Date(Date.now() - 1000).toISOString() }) });
   const closed = await mcp(B, "tools/call", { name: "submit_answer", arguments: { id: "p02", answer: {} } });
   ok(/마감/.test(closed.result.content[0].text), "마감 뒤 제출 거절");

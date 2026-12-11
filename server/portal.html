@@ -38,23 +38,44 @@
   .p .t { font-weight:700; font-size:14px }
   .p .a { color:var(--mute); font-size:12.5px; margin-top:2px }
   .p.solved { opacity:.55 }
-  .p.mine { border-color:var(--team) }
   .st { font-size:12.5px; color:var(--mute); text-align:right }
   .st.ok { color:#2FD35F; font-weight:700 }
   details summary { cursor:pointer; font-weight:700; font-size:14px }
   .msg { padding:40px 0; text-align:center; color:var(--mute) }
   a { color:var(--amber) }
+  .p { cursor:pointer }
+  .p:hover { border-color:#3A3A45 }
+  .p.mine { border-color:var(--team) }
+  .who-chips { display:flex; flex-wrap:wrap; gap:4px; justify-content:flex-end; margin-bottom:4px }
+  .who-chips span { font-size:12px; background:#26262F; border-radius:999px; padding:2px 8px; color:#D8D8E0 }
+  .who-chips span.me { background:var(--team); color:#111; font-weight:700 }
+  .right { text-align:right; min-width:120px }
+  #ov { position:fixed; inset:0; background:rgba(0,0,0,.6); display:none; z-index:10 }
+  #ov.on { display:block }
+  #dl { position:fixed; top:0; right:0; bottom:0; width:min(760px,100%); background:#121217; border-left:1px solid var(--line); overflow:auto; padding:20px 22px 60px; display:none; z-index:11 }
+  #dl.on { display:block }
+  #dl .x { float:right; font-size:22px; background:none; border:0; color:var(--mute); cursor:pointer }
+  #dl h2 { font-size:20px; margin:8px 0 6px }
+  .md { line-height:1.65; font-size:14.5px }
+  .md h1,.md h2,.md h3 { font-size:16px; margin:20px 0 8px; color:#fff }
+  .md table { border-collapse:collapse; margin:8px 0; font-size:13px }
+  .md th,.md td { border:1px solid var(--line); padding:4px 8px }
+  .md code { background:#0B0B0F; border-radius:4px; padding:1px 4px }
+  .md pre code { padding:0 }
+  .files { font-family:"SF Mono",Menlo,monospace; font-size:12px; color:var(--mute); max-height:160px; overflow:auto; border:1px solid var(--line); border-radius:8px; padding:8px 10px }
 </style>
+<script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
 </head>
 <body>
 <div class="wrap" id="app"><div class="msg">불러오는 중…</div></div>
+<div id="ov" onclick="closeD()"></div><div id="dl"></div>
 <script>
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
 const ORDER = ["왕초보","초급","중급","고급","초고급"];
 const DIFF = { 왕초보:"#8FD18F", 초급:"#5CC8FF", 중급:"#FFB020", 고급:"#FF6A2B", 초고급:"#FF4545" };
 const badge = (d, pts) => `<span class="dg" style="color:${DIFF[d]};border-color:${DIFF[d]}">${d}${pts != null ? ` · ${pts}점` : ""}</span>`;
-let token = null, me = null, teams = [], data = null, tab = "open";
+let token = null, me = null, teams = [], data = null, tab = "open", openId = null, detail = null;
 
 const m = location.hash.match(/t=([^&]+)/);
 if (m) { localStorage.setItem("jt_token", m[1]); history.replaceState(null, "", location.pathname); }
@@ -75,10 +96,29 @@ async function load() {
   if (me.team) data = await api("/api/problems");
   render();
 }
-window.pickTeam = async (no) => { if (me.team && !confirm(`팀 ${no}로 옮길까요? 지금 점유한 문항은 풀려요.`)) return; await api("/api/team", { team: no }); load(); };
+window.pickTeam = async (no) => { if (me.team && !confirm(`팀 ${no}로 옮길까요? 지금 풀고 있는 문항 표시는 지워져요.`)) return; await api("/api/team", { team: no }); load(); };
 window.changeTeam = () => { me.team = null; data = null; render(); };
-window.claimP = async (id) => { const r = await api("/api/claim", { id }); if (!r.ok && r.reason === "claimed" && confirm(`${r.by}님이 점유 중이에요. 그래도 가져올까요?`)) await api("/api/claim", { id, force: true }); load(); };
-window.releaseP = async (id) => { await api("/api/release", { id }); load(); };
+window.solve = async (ev, id, on) => { ev?.stopPropagation(); await api("/api/solving", { id, on }); await load(); if (openId === id) openD(id); };
+window.openD = async (id) => { openId = id; detail = await api("/api/problem/" + id); renderD(); };
+window.closeD = () => { openId = null; detail = null; renderD(); };
+document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeD(); });
+const chips = (p) => p.solvers.length ? `<div class="who-chips">${p.solvers.map((n) => `<span class="${p.mine && n === me.name ? "me" : ""}">${esc(n)}</span>`).join("")}</div>` : "";
+function renderD() {
+  const ov = $("#ov"), dl = $("#dl");
+  ov.className = dl.className = openId ? "on" : "";
+  if (!openId || !detail) { dl.innerHTML = ""; return; }
+  const d = detail, mb = d.size >= 1048576 ? `${(d.size / 1048576).toFixed(1)}MB` : `${Math.max(1, Math.round(d.size / 1024))}KB`;
+  const act = d.status === "solved" ? `<span class="st ok">해결 · ${esc(d.by)}</span>` : d.mine ? `<button class="act" onclick="solve(event,'${d.id}',false)">그만 풀기</button>` : `<button class="act primary" onclick="solve(event,'${d.id}',true)">나도 풀기</button>`;
+  dl.innerHTML = `<button class="x" onclick="closeD()">✕</button>
+    <div class="mute">${d.id}</div><h2>${badge(d.difficulty, d.points)} ${esc(d.title)}</h2>
+    <p class="mute" style="margin:0 0 10px">${esc(d.ask)}</p>
+    <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px">${act}
+      <span class="mute">${d.solvers.length ? `지금 풀고 있는 사람: ${d.solvers.map(esc).join(", ")}` : d.status === "solved" ? "" : "아직 아무도 안 풀고 있어요"}</span></div>
+    <div class="card"><div class="mute">에이전트에게 이렇게 시켜 보세요</div><div class="row-copy"><pre id="ask1">자비스톤 ${d.id} 문제를 받아서 풀고 제출해 줘</pre><button class="copy" onclick="copyFrom(this,'ask1')">복사</button></div></div>
+    <div class="md">${window.marked ? marked.parse(d.prompt) : `<pre>${esc(d.prompt)}</pre>`}</div>
+    <h3 style="font-size:14px;margin:22px 0 8px">입력 파일 ${d.fileCount}개 · ${mb} <span class="mute">(에이전트가 MCP로 받아요)</span></h3>
+    <div class="files">${d.files.map((f) => `input/${esc(f.path)}`).join("<br>")}${d.fileCount > d.files.length ? `<br>… 외 ${d.fileCount - d.files.length}개` : ""}</div>`;
+}
 window.setTab = (t) => { tab = t; render(); };
 
 function render() {
@@ -105,9 +145,9 @@ function render() {
     <div class="mute">Codex</div><div class="row-copy"><pre id="c2">${esc(cx)}</pre><button class="copy" onclick="copyFrom(this,'c2')">복사</button></div>
     <div class="mute">그 밖의 에이전트 — Streamable HTTP MCP 주소</div><div class="row-copy"><pre id="c3">${esc(me.mcpUrl)}</pre><button class="copy" onclick="copyFrom(this,'c3')">복사</button></div>
   </details></div>`;
-  const list = data.problems.filter((p) => tab === "all" || (tab === "open" ? p.status === "open" || p.status === "mine" : tab === "mine" ? p.status === "mine" : p.status === "solved"));
+  const list = data.problems.filter((p) => tab === "all" || (tab === "open" ? p.status === "open" : tab === "mine" ? p.mine : p.status === "solved"));
   const cnt = (f) => data.problems.filter(f).length;
-  h += `<div class="tabs">${[["open",`남은 문제 ${cnt((p) => p.status === "open" || p.status === "mine")}`],["mine",`내가 점유 ${cnt((p) => p.status === "mine")}`],["solved",`해결 ${cnt((p) => p.status === "solved")}`],["all",`전체 ${data.problems.length}`]].map(([k,l]) => `<button class="${tab===k?"on":""}" onclick="setTab('${k}')">${l}</button>`).join("")}</div>`;
+  h += `<div class="tabs">${[["open",`남은 문제 ${cnt((p) => p.status === "open")}`],["mine",`내가 푸는 중 ${cnt((p) => p.mine)}`],["solved",`해결 ${cnt((p) => p.status === "solved")}`],["all",`전체 ${data.problems.length}`]].map(([k,l]) => `<button class="${tab===k?"on":""}" onclick="setTab('${k}')">${l}</button>`).join("")}</div>`;
   for (const d of ORDER) {
     const ps = list.filter((p) => p.difficulty === d);
     if (!ps.length) continue;
@@ -115,17 +155,15 @@ function render() {
     for (const p of ps) {
       let st;
       if (p.status === "solved") st = `<div class="st ok">해결 · ${esc(p.by)}</div>`;
-      else if (p.status === "mine") st = `<button class="act" onclick="releaseP('${p.id}')">놓기</button>`;
-      else if (p.status === "claimed") st = `<div class="st">${esc(p.by)} 풀이 중<br><button class="act" style="margin-top:4px" onclick="claimP('${p.id}')">가져오기</button></div>`;
-      else st = `<button class="act primary" onclick="claimP('${p.id}')">내가 풀게요</button>`;
-      h += `<div class="p ${p.status}"><div class="id">${p.id}</div><div><div class="t">${badge(p.difficulty, p.points)}${esc(p.title)}</div><div class="a">${esc(p.ask)}</div></div>${st}</div>`;
+      else st = `<div class="right">${chips(p)}${p.mine ? `<button class="act" onclick="solve(event,'${p.id}',false)">그만 풀기</button>` : `<button class="act primary" onclick="solve(event,'${p.id}',true)">나도 풀기</button>`}</div>`;
+      h += `<div class="p ${p.status}${p.mine ? " mine" : ""}" onclick="openD('${p.id}')"><div class="id">${p.id}</div><div><div class="t">${badge(p.difficulty, p.points)}${esc(p.title)}</div><div class="a">${esc(p.ask)}</div></div>${st}</div>`;
     }
   }
   if (!list.length) h += `<div class="msg">해당하는 문항이 없어요</div>`;
   app.innerHTML = h;
 }
 load();
-setInterval(() => { if (token && me?.team && !document.hidden) load().catch(() => {}); }, 5000);
+setInterval(() => { if (token && me?.team && !document.hidden) load().then(() => openId && openD(openId)).catch(() => {}); }, 5000);
 </script>
 </body>
 </html>

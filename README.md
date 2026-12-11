@@ -52,15 +52,15 @@ npx github:vmc-inner-circle/jarvisthon
 
 ```
 참가자: vibemafiaclub.com/jarvisthon/mcp (구글 로그인 → 참가자 확인) ─서명 토큰→ jarvisthon.vibemafiaclub.com/portal
-        포털: 팔찌 색(TEAM 1~12) 고르기 · 팀 문제 목록 · 점유 · MCP 연결 명령(토큰 포함 주소)
+        포털: 팔찌 색(TEAM 1~12) 고르기 · 팀 문제 목록 · 문제 상세(지문) · 지금 풀고 있는 사람 · MCP 연결 명령(토큰 포함 주소)
 에이전트: claude mcp add --transport http jarvisthon "https://jarvisthon.vibemafiaclub.com/mcp?t=<토큰>"
           codex mcp add jarvisthon --url "…"
 현장 화면: https://jarvisthon.vibemafiaclub.com/board (로그인 없음)
 ```
 
-- MCP 도구: `list_problems` · `get_problem`(지문·입력 파일 목록, 부르면 점유) · `get_assets`(입력 받기 셸 명령 — 30분짜리 서명 주소 `/api/assets/<폴더>?d=…`, tar.gz, 참가자 토큰은 명령에 넣지 않음, `os: "windows"`면 PowerShell용. 점유 안 함) · `submit_answer`(PASS·FAIL·FORMAT, PASS면 그 자리에서 팀 점수) · `release_problem`
+- MCP 도구: `list_problems` · `get_problem`(지문·입력 파일 목록, 부르면 '지금 풀고 있는 사람'에 올림 — 점유 없음, 여럿이 같이 푼다. 90분 활동 없으면 숨김) · `get_assets`(입력 받기 셸 명령 — 30분짜리 서명 주소 `/api/assets/<폴더>?d=…`, tar.gz, 참가자 토큰은 명령에 넣지 않음, `os: "windows"`면 PowerShell용. 풀이 목록에 안 올림) · `submit_answer`(PASS·FAIL·FORMAT, PASS면 그 자리에서 팀 점수) · `stop_solving`(옛 이름 `release_problem`도 받는다)
 - 채점기는 연습 채점과 같다(풀면 통과). 팀·문항당 첫 PASS만 점수, 배점 왕초보 1 · 초급 3 · 중급 5 · 고급 7 · 초고급 10(`ARENA_POINTS` JSON으로 바꾼다)
-- 기록: `/data/arena.json`(팀·점유·해결) · `/data/practice.jsonl`(`source: "mcp"` — 시상 전 감사용 시각·사람·팀)
+- 기록: `/data/arena.json`(팀·풀고 있는 사람·해결) · `/data/practice.jsonl`(`source: "mcp"` — 시상 전 감사용 시각·사람·팀)
 - 토큰: www가 `JARVISTHON_ARENA_SECRET`(Vercel)으로 서명, 서버는 `ARENA_SECRET`(fly secrets, 같은 값)으로 확인. 만료 12/13 06:00
 - 마감: `curl -X POST https://jarvisthon.vibemafiaclub.com/api/admin/config -H "x-admin-key: $CHALLENGE_ADMIN_KEY" -d '{"closeAt":"2026-12-12T18:00:00+09:00"}'` — 현황판이 카운트다운하고, 그 뒤 제출을 닫는다
 - 로컬 시험: `node scripts/e2e-arena.js`(자동) · `--serve`(띄워 두고 포털·MCP 주소 출력)
