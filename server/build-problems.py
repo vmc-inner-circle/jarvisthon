@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -103,10 +104,10 @@ for p in sorted(src.glob("p[0-9]*-*")):
     parts = meta["parts"]
     for key, part in parts.items():
         index.append({
-            "id": meta["id"] if list(parts) == ["main"] else f"{meta['id']}{key}",
+            "id": key if re.fullmatch(r"p\d+", key) else meta["id"] if list(parts) == ["main"] else f"{meta['id']}{key}",  # 12/11부터 질문 키 = 문항 번호(pNN)
             "folder": p.name,
             "part": key,
-            "single": list(parts) == ["main"],
+            "single": len(parts) == 1,
             "title": meta.get("title", ""),
             "ask": part.get("ask", ""),
             "difficulty": part.get("difficulty", ""),
