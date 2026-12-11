@@ -5,7 +5,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
 WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci --omit=dev
-COPY *.js ./
+COPY *.js *.html ./
 # 연습 채점 묶음(build-problems.py로 만든다, git에는 없다). 채점기 의존성을 미리 받아 둔다
 COPY problems ./problems
 RUN for f in problems/judge.py problems/*/check.py; do uv run -q "$f" --help >/dev/null 2>&1 || true; done

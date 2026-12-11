@@ -1,0 +1,78 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>자비스톤 현황</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+<style>
+  :root { --ink:#0E0E12; --line:#2A2A33; --mute:#8A8A96; --amber:#FFB020 }
+  * { box-sizing:border-box }
+  html,body { margin:0; height:100%; background:var(--ink); color:#EDEDF2; font-family:Pretendard,system-ui,sans-serif }
+  .wrap { display:grid; grid-template-columns:1.6fr 1fr; grid-template-rows:auto 1fr; gap:3vh 3vw; padding:4vh 4vw; height:100% }
+  .top { grid-column:1/-1; display:flex; align-items:baseline; gap:3vw }
+  h1 { margin:0; font-size:5vh; letter-spacing:.2em; color:var(--amber); font-weight:800 }
+  .clock { margin-left:auto; font-family:"SF Mono",Menlo,monospace; font-size:7vh; font-weight:700 }
+  .clock.hot { color:#FF4545 }
+  .sub { color:var(--mute); font-size:2.2vh }
+  .teams { align-self:start; display:flex; flex-direction:column; gap:1.2vh; overflow:hidden }
+  .t { display:grid; grid-template-columns:4vh 13vw 1fr 9vw; align-items:center; gap:1.2vw; font-size:2.6vh }
+  .rank { color:var(--mute); font-weight:700; text-align:right }
+  .name { font-weight:800; white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
+  .bar { height:3.4vh; border-radius:.8vh; background:#1C1C23; position:relative; overflow:hidden }
+  .bar i { position:absolute; inset:0 auto 0 0; border-radius:.8vh; transition:width .8s }
+  .pts { text-align:right; font-weight:800; font-size:3.2vh }
+  .pts small { display:block; font-size:1.6vh; color:var(--mute); font-weight:500 }
+  .side { display:flex; flex-direction:column; gap:2.5vh; min-height:0 }
+  .box { border:1px solid var(--line); border-radius:1.4vh; padding:2vh 1.6vw }
+  .box h2 { margin:0 0 1.2vh; font-size:2.2vh; color:var(--mute) }
+  .diffs { display:grid; grid-template-columns:repeat(5,1fr); gap:.8vw; text-align:center }
+  .diffs b { display:block; font-size:3.4vh }
+  .diffs span { font-size:1.6vh; color:var(--mute) }
+  .feed { flex:1; overflow:hidden }
+  .ev { display:flex; gap:.8vw; align-items:center; font-size:2vh; padding:.7vh 0; border-bottom:1px solid #1C1C23 }
+  .dot { width:1.6vh; height:1.6vh; border-radius:50%; flex:none }
+  .ev .d { margin-left:auto; color:var(--mute); white-space:nowrap }
+  .empty { color:var(--mute); font-size:2.2vh; padding:2vh 0 }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <div class="top"><h1>JARVISTHON</h1><span class="sub" id="sub"></span><span class="clock" id="clock"></span></div>
+  <div class="teams" id="teams"></div>
+  <div class="side">
+    <div class="box"><h2>난이도별 — 한 팀이라도 푼 문항 / 전체</h2><div class="diffs" id="diffs"></div></div>
+    <div class="box feed"><h2>방금 풀린 문제</h2><div id="feed"></div></div>
+  </div>
+</div>
+<script>
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+let B = null, skew = 0;
+async function load() {
+  B = await fetch("/api/board").then((r) => r.json());
+  skew = Date.parse(B.now) - Date.now();
+  const max = Math.max(1, ...B.teams.map((t) => t.points));
+  document.getElementById("teams").innerHTML = B.teams.length ? B.teams.map((t, i) => `
+    <div class="t"><div class="rank">${i + 1}</div><div class="name" style="color:${t.color}">TEAM ${t.no} · ${esc(t.name)}</div>
+    <div class="bar"><i style="width:${(t.points / max) * 100}%;background:${t.color}"></i></div>
+    <div class="pts">${t.points}<small>${t.solved}문항</small></div></div>`).join("") : `<div class="empty">아직 팀이 없어요 — 포털에서 팔찌 색을 고르면 여기에 나와요</div>`;
+  document.getElementById("diffs").innerHTML = B.byDiff.map((d) => `<div><b>${d.solvedByAny}/${d.total}</b><span>${d.difficulty} · ${d.points}점</span></div>`).join("");
+  document.getElementById("sub").textContent = `아무도 못 푼 문제 ${B.unsolvedByAll}개`;
+  const teamColor = Object.fromEntries(B.teams.map((t) => [t.no, t.color]));
+  document.getElementById("feed").innerHTML = B.recent.length ? B.recent.map((e) => `
+    <div class="ev"><span class="dot" style="background:${teamColor[e.team] ?? "#888"}"></span><b>TEAM ${e.team}</b> ${esc(e.name)} · ${esc(e.title)}<span class="d">${e.difficulty} +${e.points}</span></div>`).join("") : `<div class="empty">아직 없어요</div>`;
+  tick();
+}
+function tick() {
+  const el = document.getElementById("clock");
+  if (!B?.closeAt) { el.textContent = new Date().toLocaleTimeString("ko-KR", { hour: "2-digit", minute: "2-digit", hour12: false }); return; }
+  const left = Date.parse(B.closeAt) - (Date.now() + skew);
+  if (left <= 0) { el.textContent = "마감"; el.className = "clock hot"; return; }
+  const h = Math.floor(left / 3600000), m = Math.floor(left / 60000) % 60, s = Math.floor(left / 1000) % 60;
+  el.textContent = `${h ? h + ":" : ""}${String(m).padStart(2, "0")}:${String(s).padStart(2, "0")}`;
+  el.className = left < 30 * 60000 ? "clock hot" : "clock";
+}
+load(); setInterval(() => load().catch(() => {}), 5000); setInterval(tick, 1000);
+</script>
+</body>
+</html>

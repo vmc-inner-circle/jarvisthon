@@ -1,0 +1,127 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>자비스톤 포털</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+<style>
+  :root { --ink:#0E0E12; --card:#17171D; --line:#2A2A33; --mute:#8A8A96; --amber:#FFB020; --team:#FFB020; }
+  * { box-sizing:border-box }
+  body { margin:0; background:var(--ink); color:#EDEDF2; font-family:Pretendard,system-ui,sans-serif; }
+  .wrap { max-width:980px; margin:0 auto; padding:20px 16px 80px }
+  header { display:flex; align-items:center; gap:12px; flex-wrap:wrap; margin-bottom:18px }
+  h1 { font-size:20px; letter-spacing:.18em; margin:0; color:var(--amber); font-weight:800 }
+  .who { margin-left:auto; color:var(--mute); font-size:14px }
+  .chip { display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:999px; font-weight:700; font-size:13px; color:#111 }
+  .card { background:var(--card); border:1px solid var(--line); border-radius:14px; padding:16px; margin-bottom:14px }
+  .card h2 { font-size:15px; margin:0 0 10px; }
+  .teams { display:grid; grid-template-columns:repeat(auto-fill,minmax(130px,1fr)); gap:10px }
+  .teams button { border:0; border-radius:12px; padding:16px 8px; font:inherit; font-weight:800; font-size:16px; cursor:pointer; color:#111 }
+  .score { display:flex; gap:18px; align-items:baseline; flex-wrap:wrap }
+  .score b { font-size:34px; color:var(--team) }
+  .mute { color:var(--mute); font-size:13px }
+  code, pre { font-family:"SF Mono",Menlo,monospace; font-size:12.5px }
+  pre { background:#0B0B0F; border:1px solid var(--line); border-radius:10px; padding:10px 12px; white-space:pre-wrap; word-break:break-all; margin:6px 0 }
+  .row-copy { display:flex; gap:8px; align-items:flex-start }
+  .row-copy pre { flex:1 }
+  button.copy, button.act { border:1px solid var(--line); background:#22222A; color:#EDEDF2; border-radius:8px; padding:7px 10px; font:inherit; font-size:13px; cursor:pointer; white-space:nowrap }
+  button.act.primary { background:var(--team); color:#111; border-color:transparent; font-weight:700 }
+  .tabs { display:flex; gap:6px; margin-bottom:10px; flex-wrap:wrap }
+  .tabs button { border:1px solid var(--line); background:transparent; color:var(--mute); border-radius:999px; padding:6px 12px; font:inherit; font-size:13px; cursor:pointer }
+  .tabs button.on { color:#111; background:#EDEDF2 }
+  .diff { margin:16px 0 6px; font-size:13px; color:var(--mute); font-weight:700 }
+  .p { display:grid; grid-template-columns:52px 1fr auto; gap:10px; align-items:center; padding:10px 12px; border:1px solid var(--line); border-radius:10px; margin-bottom:6px; background:#131318 }
+  .p .id { font-family:"SF Mono",Menlo,monospace; color:var(--mute); font-size:13px }
+  .p .t { font-weight:700; font-size:14px }
+  .p .a { color:var(--mute); font-size:12.5px; margin-top:2px }
+  .p.solved { opacity:.55 }
+  .p.mine { border-color:var(--team) }
+  .st { font-size:12.5px; color:var(--mute); text-align:right }
+  .st.ok { color:#2FD35F; font-weight:700 }
+  details summary { cursor:pointer; font-weight:700; font-size:14px }
+  .msg { padding:40px 0; text-align:center; color:var(--mute) }
+  a { color:var(--amber) }
+</style>
+</head>
+<body>
+<div class="wrap" id="app"><div class="msg">불러오는 중…</div></div>
+<script>
+const $ = (s) => document.querySelector(s);
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+const ORDER = ["왕초보","초급","중급","고급","초고급"];
+let token = null, me = null, teams = [], data = null, tab = "open";
+
+const m = location.hash.match(/t=([^&]+)/);
+if (m) { localStorage.setItem("jt_token", m[1]); history.replaceState(null, "", location.pathname); }
+token = localStorage.getItem("jt_token");
+
+async function api(path, body) {
+  const r = await fetch(path, { method: body ? "POST" : "GET", headers: { authorization: "Bearer " + token, "content-type": "application/json" }, body: body ? JSON.stringify(body) : undefined });
+  const j = await r.json().catch(() => ({}));
+  if (r.status === 401) { localStorage.removeItem("jt_token"); token = null; render(); throw new Error("401"); }
+  return j;
+}
+function copy(btn, txt) { navigator.clipboard.writeText(txt); const o = btn.textContent; btn.textContent = "복사됨"; setTimeout(() => (btn.textContent = o), 1200); }
+window.copyFrom = (btn, id) => copy(btn, document.getElementById(id).textContent);
+
+async function load() {
+  if (!token) return render();
+  [me, teams] = await Promise.all([api("/api/me"), teams.length ? teams : fetch("/api/teams").then((r) => r.json())]);
+  if (me.team) data = await api("/api/problems");
+  render();
+}
+window.pickTeam = async (no) => { if (me.team && !confirm(`팀 ${no}로 옮길까요? 지금 점유한 문항은 풀려요.`)) return; await api("/api/team", { team: no }); load(); };
+window.changeTeam = () => { me.team = null; data = null; render(); };
+window.claimP = async (id) => { const r = await api("/api/claim", { id }); if (!r.ok && r.reason === "claimed" && confirm(`${r.by}님이 점유 중이에요. 그래도 가져올까요?`)) await api("/api/claim", { id, force: true }); load(); };
+window.releaseP = async (id) => { await api("/api/release", { id }); load(); };
+window.setTab = (t) => { tab = t; render(); };
+
+function render() {
+  const app = $("#app");
+  if (!token) {
+    app.innerHTML = `<header><h1>JARVISTHON</h1></header><div class="card msg">자비스톤 포털은 구글 로그인으로 들어와요.<br><br><a href="https://www.vibemafiaclub.com/jarvisthon/mcp">vibemafiaclub.com/jarvisthon/mcp 열기 →</a></div>`;
+    return;
+  }
+  if (!me) return;
+  const t = me.teamInfo;
+  document.documentElement.style.setProperty("--team", t ? t.color : "#FFB020");
+  let h = `<header><h1>JARVISTHON</h1>${t && me.team ? `<span class="chip" style="background:${t.color}">TEAM ${t.no} · ${esc(t.name)}</span>` : ""}<span class="who">${esc(me.name)}${me.team ? ` · <a href="#" onclick="changeTeam();return false">팀 바꾸기</a>` : ""}</span></header>`;
+  if (!me.team) {
+    h += `<div class="card"><h2>내 팔찌 색을 골라 주세요</h2><p class="mute">팔찌의 TEAM 번호·색이 우리 팀이에요. 고른 팀으로 점수가 쌓여요.</p><div class="teams">${teams.map((x) => `<button style="background:${x.color}" onclick="pickTeam(${x.no})">TEAM ${x.no}<br><small>${esc(x.name)}</small></button>`).join("")}</div></div>`;
+    app.innerHTML = h; return;
+  }
+  const s = data.score;
+  const cc = `claude mcp add --transport http jarvisthon "${me.mcpUrl}"`;
+  const cx = `codex mcp add jarvisthon --url "${me.mcpUrl}"`;
+  h += `<div class="card"><div class="score"><b>${s.points}점</b><span>${s.solved}문항 해결</span><span class="mute">팀원: ${data.members.map(esc).join(", ")}</span>${me.closeAt ? `<span class="mute">마감 ${new Date(me.closeAt).toLocaleTimeString("ko-KR",{hour:"2-digit",minute:"2-digit"})}</span>` : ""}${me.closed ? `<span class="chip" style="background:#FF4545">마감</span>` : ""}</div></div>`;
+  h += `<div class="card"><details ${s.solved ? "" : "open"}><summary>내 에이전트에 MCP 연결하기</summary>
+    <p class="mute">이 주소에는 내 로그인 토큰이 들어 있어요 — 남에게 주지 마세요. 연결한 뒤 에이전트에게 "자비스톤 문제 목록 보여 줘"라고 해 보세요.</p>
+    <div class="mute">Claude Code</div><div class="row-copy"><pre id="c1">${esc(cc)}</pre><button class="copy" onclick="copyFrom(this,'c1')">복사</button></div>
+    <div class="mute">Codex</div><div class="row-copy"><pre id="c2">${esc(cx)}</pre><button class="copy" onclick="copyFrom(this,'c2')">복사</button></div>
+    <div class="mute">그 밖의 에이전트 — Streamable HTTP MCP 주소</div><div class="row-copy"><pre id="c3">${esc(me.mcpUrl)}</pre><button class="copy" onclick="copyFrom(this,'c3')">복사</button></div>
+  </details></div>`;
+  const list = data.problems.filter((p) => tab === "all" || (tab === "open" ? p.status === "open" || p.status === "mine" : tab === "mine" ? p.status === "mine" : p.status === "solved"));
+  const cnt = (f) => data.problems.filter(f).length;
+  h += `<div class="tabs">${[["open",`남은 문제 ${cnt((p) => p.status === "open" || p.status === "mine")}`],["mine",`내가 점유 ${cnt((p) => p.status === "mine")}`],["solved",`해결 ${cnt((p) => p.status === "solved")}`],["all",`전체 ${data.problems.length}`]].map(([k,l]) => `<button class="${tab===k?"on":""}" onclick="setTab('${k}')">${l}</button>`).join("")}</div>`;
+  for (const d of ORDER) {
+    const ps = list.filter((p) => p.difficulty === d);
+    if (!ps.length) continue;
+    h += `<div class="diff">${d} · ${ps[0].points}점</div>`;
+    for (const p of ps) {
+      let st;
+      if (p.status === "solved") st = `<div class="st ok">해결 · ${esc(p.by)}</div>`;
+      else if (p.status === "mine") st = `<button class="act" onclick="releaseP('${p.id}')">놓기</button>`;
+      else if (p.status === "claimed") st = `<div class="st">${esc(p.by)} 풀이 중<br><button class="act" style="margin-top:4px" onclick="claimP('${p.id}')">가져오기</button></div>`;
+      else st = `<button class="act primary" onclick="claimP('${p.id}')">내가 풀게요</button>`;
+      h += `<div class="p ${p.status}"><div class="id">${p.id}</div><div><div class="t">${esc(p.title)}</div><div class="a">${esc(p.ask)}</div></div>${st}</div>`;
+    }
+  }
+  if (!list.length) h += `<div class="msg">해당하는 문항이 없어요</div>`;
+  app.innerHTML = h;
+}
+load();
+setInterval(() => { if (token && me?.team && !document.hidden) load().catch(() => {}); }, 5000);
+</script>
+</body>
+</html>

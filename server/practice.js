@@ -61,7 +61,7 @@ export function createPractice({ dir, logFile, isMember, log = console.log }) {
   }
 
   // 반환 true면 이 모듈이 응답했다
-  return async function handle(req, res) {
+  async function handle(req, res) {
     const url = new URL(req.url, "http://x");
     if (!url.pathname.startsWith("/practice/")) return false;
     const key = req.headers["x-jarvisthon-key"];
@@ -120,5 +120,12 @@ export function createPractice({ dir, logFile, isMember, log = console.log }) {
       return json(res, 200, { id: q.id, result: r.word }), true;
     }
     return json(res, 404, { error: "없는 주소" }), true;
-  };
+  }
+  // 자비스톤 포털·MCP(arena.js)가 같은 문항·채점기를 쓴다
+  handle.index = index;
+  handle.byId = byId;
+  handle.filesOf = filesOf;
+  handle.grade = grade;
+  handle.dir = dir;
+  return handle;
 }
