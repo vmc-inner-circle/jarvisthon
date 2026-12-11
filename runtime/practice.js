@@ -30,7 +30,7 @@ export async function practiceCommand(cmd, args, { cfg, server }) {
 
   if (cmd === "get") {
     const want = (args[0] ?? "").toLowerCase();
-    if (!want) throw new Error("사용: jarvisthon get <문항 번호, 예: p03a 또는 all> [폴더]");
+    if (!want) throw new Error("사용: jarvisthon get <문항 번호, 예: p03 또는 all> [폴더]");
     const list = await (await call(cfg, server, "/practice/problems")).json();
     const folders = [...new Set(list.filter((q) => want === "all" || q.id.toLowerCase() === want || q.id.toLowerCase().startsWith(want) || q.folder === want).map((q) => q.folder))];
     if (!folders.length) throw new Error(`없는 문항: ${args[0]}`);

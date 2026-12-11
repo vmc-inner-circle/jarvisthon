@@ -15,6 +15,7 @@
 from __future__ import annotations
 
 import json
+import re
 import os
 import shutil
 import subprocess
@@ -101,12 +102,15 @@ for p in sorted(src.glob("p[0-9]*-*")):
         sys.exit(f"{p.name}: practice/도 gen.py도 없다")
 
     parts = meta["parts"]
+    single = len(parts) == 1
     for key, part in parts.items():
+        # 질문 하나 = 번호 하나(12/11~): 질문 키가 곧 문항 번호(pNN). 옛 키(main·a·b…)는 폴더 번호에 붙여 읽는다.
+        qid = key if re.fullmatch(r"p\d{2,3}", key) else (meta["id"] if key == "main" else f"{meta['id']}{key}")
         index.append({
-            "id": meta["id"] if list(parts) == ["main"] else f"{meta['id']}{key}",
+            "id": qid,
             "folder": p.name,
             "part": key,
-            "single": list(parts) == ["main"],
+            "single": single,
             "title": meta.get("title", ""),
             "ask": part.get("ask", ""),
             "difficulty": part.get("difficulty", ""),
