@@ -41,10 +41,10 @@ npx github:vmc-inner-circle/jarvisthon
 |---|---|
 | `jarvisthon problems` | 연습 문항 목록(번호·난이도·질문) |
 | `jarvisthon get <번호\|all>` | 지문(`prompt.md`)과 입력(`input/`)을 `./problems/<문항>/`로 받는다 |
-| `jarvisthon submit <번호> <답.json>` | 연습 채점 — **PASS · FAIL · FORMAT 한 단어만** 나온다. 정답·틀린 이유는 주지 않는다 |
+| `jarvisthon submit <번호> <답.json>` | 연습 채점 — **PASS · FAIL · FORMAT 한 단어만** 나온다. 정답·틀린 이유는 주지 않는다. **행사 서버에서는 닫혀 있다**(상한 없는 찍기 통로라, 12/11) — 제출은 포털 MCP `submit_answer`로 한다. 시험 서버는 `PRACTICE_SUBMIT=on` |
 
 - 디스코드에 연결된 런타임만 쓸 수 있다. 제출은 1초에 한 번.
-- **풀면 통과**(12/11): 따로 본 채점이 없다 — 풀이 시간 안에 여기서 받은 PASS가 곧 점수다. 사람이 만든 답·인증번호는 시상 전 세션 로그 감사로 0점 처리한다.
+- **풀면 통과**(12/11): 따로 본 채점이 없다 — 풀이 시간 안에 여기서 받은 PASS가 곧 점수다. 사람이 만든 답·인증번호는 시상 전 세션 로그 감사로 0점 처리한다. **찍기도 금지**(12/11 최수민) — `submit_answer`는 풀이 방법(`method`)을 필수로 받아 답 원문과 함께 `/data/practice.jsonl`에 남기고, 팀×문항 FAIL `ARENA_MAX_FAILS`(기본 20)번이면 더 받지 않는다(FORMAT은 세지 않음). 운영진은 `GET·POST /api/admin/attempts`(`x-admin-key`, POST `{team, id}`)로 보고 되돌린다.
 
 ## 자비스톤 포털 · MCP · 현황판 (12/11 — 행사 본 경로)
 
@@ -58,7 +58,7 @@ npx github:vmc-inner-circle/jarvisthon
 현장 화면: https://jarvisthon.vibemafiaclub.com/board (로그인 없음)
 ```
 
-- MCP 도구(`server/arena.js`): `list_problems`(문항·팀 진행 상태, `only_open`) · `get_problem`(지문·입력 파일 목록, 부르면 '지금 풀고 있는 사람'에 오름 — 점유 아님, 여럿이 같이 풀어도 된다) · `get_assets`(입력 파일 받기 셸 명령, 30분 유효, `os: posix|windows`) · `submit_answer`(PASS·FAIL·FORMAT, PASS면 그 자리에서 팀 점수) · `stop_solving`(풀고 있는 사람에서 빠짐)
+- MCP 도구(`server/arena.js`): `list_problems`(문항·팀 진행 상태, `only_open`) · `get_problem`(지문·입력 파일 목록, 부르면 '지금 풀고 있는 사람'에 오름 — 점유 아님, 여럿이 같이 풀어도 된다) · `get_assets`(입력 파일 받기 셸 명령, 30분 유효, `os: posix|windows`) · `submit_answer`(`id`·`answer`·`method` 필수 → PASS·FAIL·FORMAT, PASS면 그 자리에서 팀 점수, FAIL이면 남은 횟수) · `stop_solving`(풀고 있는 사람에서 빠짐)
 - 채점기는 연습 채점과 같다(풀면 통과). 팀·문항당 첫 PASS만 점수, 배점 왕초보 1 · 초급 3 · 중급 5 · 고급 7 · 초고급 10(`ARENA_POINTS` JSON으로 바꾼다)
 - 기록: `/data/arena.json`(팀·풀고 있는 사람·해결) · `/data/practice.jsonl`(`source: "mcp"` — 시상 전 감사용 시각·사람·팀)
 - 토큰: www가 `JARVISTHON_ARENA_SECRET`(Vercel)으로 서명, 서버는 `ARENA_SECRET`(fly secrets, 같은 값)으로 확인. 만료 12/13 06:00
@@ -86,7 +86,7 @@ DISCORD_TOKEN=… ALLOWED_GUILDS=<서버ID> STATE_FILE=./state.json node index.j
 - 봇 권한: 메시지 읽기·보내기, **웹훅 관리**(에이전트 이름·사진을 웹훅으로 보인다). 개발자 포털에서 **Message Content Intent**를 켠다
 - 진행 상황은 웹훅 메시지 하나를 1.5초마다 고쳐 쓴다(채널 전송 한도)
 - `state.json`: 런타임 키 ↔ 디스코드 사용자 연결
-- **인증 관문**(`server/challenge.js`, 문항 p61·p62·p63·p64): `/c/sms/<요청번호>`(SOLAPI 실제 문자 인증) · `/c/gate/<요청번호>`(「에이전트 접근 금지」 확인 페이지 + 봇 탐지) · `/c/ars/<요청번호>`(SOLAPI 음성 전화로 24자리 — 건당 약 200원, 발신번호와 같은 번호로는 못 받음) · `/c/mail/<요청번호>`(Resend 인증 메일 + 4초 뒤 미끼 메일, 링크는 요청한 브라우저 쿠키로만) · `/c/redeem`(채점기 전용, `x-admin-key`). 기록 `/data/challenge.json`. secrets: `CHALLENGE_SECRET` · `CHALLENGE_ADMIN_KEY`(채점 엔진의 `JARVISTHON_CHALLENGE_ADMIN`과 같은 값) · `SOLAPI_KEY` · `SOLAPI_SECRET` · `SOLAPI_SENDER` · `PHONE_HASHES`(참가자 번호 해시 — sha256(CHALLENGE_SECRET+숫자 번호) 앞 16자, 쉼표). `EMAIL_SALT` · `EMAIL_HASHES`(참가자 이메일 해시 — sha256(EMAIL_SALT+소문자 이메일) 앞 16자, 쉼표) · `RESEND_API_KEY` · `MAIL_FROM`. 로컬 시험은 `SOLAPI_DRYRUN=1` · `MAIL_DRYRUN=1`(발송 대신 로그)
+- **인증 관문**(`server/challenge.js`, 문항 p61·p62·p63·p64): `/c/sms/<요청번호>`(SOLAPI 실제 문자 인증) · `/c/gate/<요청번호>`(「에이전트 접근 금지」 확인 페이지 + 봇 탐지 + 레이아웃 증명 — 확인마다 무작위 CSS 배치를 뒤섞은 스크립트로 보내 브라우저가 그린 너비를 서버 계산과 맞춘다, 12/11) · `/c/ars/<요청번호>`(SOLAPI 음성 전화로 24자리 — 건당 약 200원, 발신번호와 같은 번호로는 못 받음) · `/c/mail/<요청번호>`(Resend 인증 메일 + 4초 뒤 미끼 메일, 링크는 요청한 브라우저 쿠키로만) · `/c/redeem`(채점기 전용, `x-admin-key`). 기록 `/data/challenge.json`. secrets: `CHALLENGE_SECRET` · `CHALLENGE_ADMIN_KEY`(채점 엔진의 `JARVISTHON_CHALLENGE_ADMIN`과 같은 값) · `SOLAPI_KEY` · `SOLAPI_SECRET` · `SOLAPI_SENDER` · `PHONE_HASHES`(참가자 번호 해시 — sha256(CHALLENGE_SECRET+숫자 번호) 앞 16자, 쉼표). `EMAIL_SALT` · `EMAIL_HASHES`(참가자 이메일 해시 — sha256(EMAIL_SALT+소문자 이메일) 앞 16자, 쉼표) · `RESEND_API_KEY` · `MAIL_FROM`. 로컬 시험은 `SOLAPI_DRYRUN=1` · `MAIL_DRYRUN=1`(발송 대신 로그)
 
 ## 시험
 

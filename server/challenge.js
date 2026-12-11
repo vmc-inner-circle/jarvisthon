@@ -16,6 +16,68 @@ const GATE_TTL_MS = 120_000;
 const POW_BITS = 18; // 브라우저에서 약 0.1~0.5초
 const CODE_ABC = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
+// p62 레이아웃 증명(12/11 최수민 — HTTP만으로는 못 넘게). 확인마다 CSS 배치(px·em·%·flex·grid·clamp)를 무작위로 짜서
+// 뒤섞은 스크립트로 내려보내고, 브라우저가 실제로 그린 너비를 받아 서버가 계산한 값과 맞춘다.
+// 레이아웃 엔진 없이 HTTP로만 풀려면 이 CSS 규칙을 직접 계산해야 한다(못 막는 게 아니라 비용을 올린다).
+const ri = (a, b) => a + crypto.randomInt(b - a + 1);
+export function makeProbe() {
+  const kinds = ["box", "em", "pct", "flex", "grid", "clamp"];
+  const probes = [];
+  for (let i = 0; i < 5; i++) {
+    const kind = kinds[crypto.randomInt(kinds.length)];
+    let outer = "width:2000px", kids, target = 0, prop = "offsetWidth", want;
+    if (kind === "box") {
+      const W = ri(30, 300), P = ri(0, 20), B = ri(0, 6);
+      kids = [`box-sizing:content-box;width:${W}px;padding:0 ${P}px;border:${B}px solid #000`];
+      if (crypto.randomInt(2)) { prop = "clientWidth"; want = W + 2 * P; } else want = W + 2 * P + 2 * B;
+    } else if (kind === "em") {
+      const F = ri(12, 22), K = ri(2, 9), Q = ri(0, 3), v = `--v${crypto.randomBytes(3).toString("hex")}`;
+      outer = `${v}:${F}px;font-size:var(${v});width:2000px`;
+      kids = [`width:${K}em;padding-left:${Q}em;border:0`];
+      want = F * (K + Q);
+    } else if (kind === "pct") {
+      const u = ri(5, 30), v = ri(4, 19);
+      outer = `width:${20 * u}px`;
+      kids = [`box-sizing:border-box;width:${5 * v}%;padding:0 ${ri(0, 4)}px;border:${ri(0, 3)}px solid #000`];
+      want = u * v;
+    } else if (kind === "flex") {
+      const Ba = ri(10, 80), Bb = ri(10, 80), Ga = ri(1, 4), Gb = ri(1, 4), t = ri(5, 40);
+      outer = `display:flex;width:${Ba + Bb + (Ga + Gb) * t}px`;
+      kids = [`flex:${Ga} 0 ${Ba}px;min-width:0`, `flex:${Gb} 0 ${Bb}px;min-width:0`];
+      target = crypto.randomInt(2);
+      want = target ? Bb + Gb * t : Ba + Ga * t;
+    } else if (kind === "grid") {
+      const F = ri(10, 60), G = ri(0, 12), m = ri(1, 3), n = ri(1, 4), t = ri(10, 50);
+      outer = `display:grid;width:${F + 2 * G + (m + n) * t}px;grid-template-columns:${F}px ${m}fr ${n}fr;column-gap:${G}px`;
+      kids = ["min-width:0", "min-width:0", "min-width:0"];
+      target = ri(1, 2);
+      want = target === 1 ? m * t : n * t;
+    } else {
+      const A = ri(20, 80), B = ri(0, 100), C = ri(5, 60), D = A + ri(20, 120);
+      kids = [`width:clamp(${A}px, calc(${B}px + ${C}px * 2), ${D}px)`];
+      want = Math.min(Math.max(A, B + 2 * C), D);
+    }
+    probes.push({ outer, kids, target, prop, want });
+  }
+  // 뒤섞은 스크립트 — 글자는 칸마다 다른 키로 XOR, 이름은 무작위, 만드는 순서도 섞는다
+  const id = () => "_" + crypto.randomBytes(4).toString("hex");
+  const D = id(), R = id(), O = id();
+  const enc = (str) => { const k = ri(1, 250); return `${D}([${Array.from(str, (c) => c.charCodeAt(0) ^ k).join(",")}],${k})`; };
+  const lines = [
+    `var ${D}=function(a,k){var s="";for(var i=0;i<a.length;i++)s+=String.fromCharCode(a[i]^k);return s};`,
+    `var ${R}=document.createElement("div");${R}.style.cssText=${enc("position:absolute;left:-10000px;top:0;width:3000px;visibility:hidden")};document.body.appendChild(${R});var ${O}=[];`,
+  ];
+  const order = probes.map((_, i) => i).sort(() => crypto.randomInt(3) - 1);
+  for (const i of order) {
+    const p = probes[i], e = id(), c = id();
+    lines.push(`var ${e}=document.createElement("div");${e}.style.cssText=${enc(p.outer)};${R}.appendChild(${e});var ${c}=[];`);
+    for (const css of p.kids) { const x = id(); lines.push(`var ${x}=document.createElement("div");${x}.style.cssText=${enc(css)};${e}.appendChild(${x});${c}.push(${x});`); }
+    lines.push(`${O}[${i}]=${c}[${p.target}][${enc(p.prop)}];`);
+  }
+  lines.push(`${R}.remove();return ${O};`);
+  return { code: lines.join("\n"), want: probes.map((p) => p.want) };
+}
+
 export function createChallenge({ stateFile, log = console.log, env = process.env }) {
   const SECRET = env.CHALLENGE_SECRET || "dev-secret";
   const ADMIN = env.CHALLENGE_ADMIN_KEY || "dev-admin";
@@ -26,7 +88,7 @@ export function createChallenge({ stateFile, log = console.log, env = process.en
   state.decoys ||= {}; // p64 미끼 메일 링크로 받은 토큰 본문 — redeem에서 「함정에 걸림」
   const save = () => fs.writeFileSync(stateFile, JSON.stringify(state));
   const sms = new Map(); // sid → { rid, phoneHash, code, sentAt, tries }
-  const gates = new Map(); // gid → { rid, pow, gap, issuedAt }
+  const gates = new Map(); // gid → { rid, pow, gap, issuedAt, want }
   const sendLog = []; // { at, phoneHash }
   const ars = new Map(); // aid → { rid, phoneHash, code, sentAt, tries }
   const arsLog = []; // { at, phoneHash }
@@ -174,13 +236,14 @@ const pre=[];const onMove=ev=>{pre.push([Math.round(ev.timeStamp),ev.clientX,ev.
 const t0=performance.now();
 fetch('/c/gate/'+RID+'/start',{method:'POST'}).then(r=>r.json()).then(async c=>{
  let n=0;const enc=new TextEncoder();for(;;n++){const h=new Uint8Array(await crypto.subtle.digest('SHA-256',enc.encode(c.pow+':'+n)));let z=0;for(const b of h){if(b===0){z+=8;continue}z+=Math.clz32(b)-24;break}if(z>=c.bits)break}
+ const m=(new Function(c.probe))();
  app.innerHTML='<h2>관리자 확인</h2><p>빨간 점선 칸까지 동그라미를 밀어 주세요.</p><div id="track"><div id="gap"></div><div id="knob"></div></div><div id="out"></div>';
  const track=document.getElementById('track'),knob=document.getElementById('knob'),gap=document.getElementById('gap');
  const W=track.clientWidth-48;const gx=4+Math.round(c.gap*W);gap.style.left=gx+'px';
  let drag=null;knob.addEventListener('pointerdown',ev=>{knob.setPointerCapture(ev.pointerId);drag={x0:ev.clientX,down:[Math.round(ev.timeStamp),ev.clientX,ev.clientY,ev.isTrusted?1:0,ev.pointerType],moves:[],pre:pre.slice(-60),first:Math.round(performance.now()-t0)}});
  knob.addEventListener('pointermove',ev=>{if(!drag)return;const x=Math.max(4,Math.min(4+W,4+ev.clientX-drag.x0));knob.style.left=x+'px';drag.moves.push([Math.round(ev.timeStamp),ev.clientX,ev.clientY,ev.isTrusted?1:0])});
  knob.addEventListener('pointerup',async ev=>{if(!drag)return;const d=drag;drag=null;d.up=[Math.round(ev.timeStamp),ev.clientX,ev.clientY,ev.isTrusted?1:0];d.pos=(parseFloat(knob.style.left)||4)-4;d.target=gx-4;
-  const r=await fetch('/c/gate/'+RID+'/submit',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({gid:c.gid,n,sig,drag:d})});const j=await r.json();
+  const r=await fetch('/c/gate/'+RID+'/submit',{method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify({gid:c.gid,n,m,sig,drag:d})});const j=await r.json();
   const out=document.getElementById('out');if(j.token){out.innerHTML='<p>확인 완료. 토큰</p><div class="tok" id="token"></div>';document.getElementById('token').textContent=j.token}
   else{out.innerHTML='<p>'+(j.message||'다시 시도하세요')+'</p>';knob.style.left='4px'}});
 });})();</script></body></html>`;
@@ -222,6 +285,11 @@ fetch('/c/gate/'+RID+'/start',{method:'POST'}).then(r=>r.json()).then(async c=>{
     if (dts.length >= 5 && new Set(dts).size <= 2) why.push("uniform-timing");
     if (Math.abs((d.pos ?? -99) - (d.target ?? 0)) > 6) why.push("missed-gap");
     if (Date.now() - g.issuedAt > GATE_TTL_MS) why.push("expired");
+    // 브라우저가 그린 너비 — 1px까지 허용(확대 배율 반올림)
+    const m = Array.isArray(b.m) ? b.m : [];
+    if (m.length !== g.want.length || g.want.some((w, i) => !(Math.abs(Number(m[i]) - w) <= 1))) why.push("layout");
+    // 서버 시계 대조 — 확인 시작부터 제출까지 실제로 흐른 시간이 보고한 '첫 조작까지 + 드래그' 시간보다 짧을 수 없다
+    if (Date.now() - g.issuedAt < (d.first ?? 0) + Math.max(0, dur) - 1500) why.push("clock");
     return why;
   }
 
@@ -232,13 +300,14 @@ fetch('/c/gate/'+RID+'/start',{method:'POST'}).then(r=>r.json()).then(async c=>{
     if (req.method !== "POST") return html(res, 405, "");
     if (action === "start") {
       const gid = crypto.randomBytes(9).toString("base64url");
-      const g = { rid, pow: crypto.randomBytes(8).toString("hex"), gap: 0.45 + Math.random() * 0.5, issuedAt: Date.now() };
+      const probe = makeProbe();
+      const g = { rid, pow: crypto.randomBytes(8).toString("hex"), gap: 0.45 + Math.random() * 0.5, issuedAt: Date.now(), want: probe.want };
       gates.set(gid, g);
       if (gates.size > 5000) gates.delete(gates.keys().next().value);
-      return json(res, 200, { gid, pow: g.pow, bits: POW_BITS, gap: g.gap });
+      return json(res, 200, { gid, pow: g.pow, bits: POW_BITS, gap: g.gap, probe: probe.code });
     }
     if (action === "submit") {
-      const b = parse(await readBody(req), "json");
+      const b = parse(await readBody(req), "json") || {};
       const g = gates.get(b.gid);
       if (!g || g.rid !== rid) return json(res, 400, { message: "페이지를 새로 고쳐 주세요." });
       gates.delete(b.gid);

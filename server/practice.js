@@ -91,6 +91,8 @@ export function createPractice({ dir, logFile, isMember, log = console.log }) {
     }
 
     if (url.pathname === "/practice/submit" && req.method === "POST") {
+      // 행사 중에는 포털 MCP submit_answer만 받는다 — 여기는 횟수 상한이 없어 답을 찍어 보는 통로가 된다(12/11 최수민 찍기 금지)
+      if (process.env.PRACTICE_SUBMIT !== "on") return json(res, 410, { error: "제출은 자비스톤 포털 MCP의 submit_answer로만 받아요" }), true;
       const last = busy.get(key) ?? 0;
       if (Date.now() - last < MIN_GAP_MS) return json(res, 429, { error: "잠시 뒤 다시 내 주세요" }), true;
       busy.set(key, Date.now());
