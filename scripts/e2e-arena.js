@@ -39,14 +39,30 @@ if (process.argv.includes("--serve")) {
   const init = await mcp(A, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "0" } });
   ok(init.result?.serverInfo?.name === "jarvisthon", "initialize");
   const tl = await mcp(A, "tools/list", {});
-  ok(tl.result.tools.length === 4, "tools/list 4개");
+  ok(tl.result.tools.length === 5, "tools/list 5개");
   const gp = await mcp(A, "tools/call", { name: "get_problem", arguments: { id: "p01" } });
   ok(/점유했어요/.test(gp.result.content[0].text), "get_problem이 점유");
   const pb = (await call("/api/problems", B)).j.problems.find((p) => p.id === "p01");
   ok(pb.status === "claimed" && pb.by === "수민", "팀원 화면에 점유자 표시");
-  const cmd = gp.result.content[0].text.match(/^ {4}(mkdir .+)$/m)[1];
-  await promisify(exec)(cmd, { cwd: tmp, shell: "/bin/sh" }); // 같은 프로세스의 서버가 응답해야 해서 비동기로
-  ok(fs.existsSync(path.join(tmp, "problems/p01-overdue-ledger/prompt.md")) && fs.existsSync(path.join(tmp, "problems/p01-overdue-ledger/input")), "curl|tar로 지문·입력 받기");
+  ok(!/curl/.test(gp.result.content[0].text) && /get_assets/.test(gp.result.content[0].text), "get_problem은 받기 명령 없이 get_assets로 안내");
+  const ga = await mcp(B, "tools/call", { name: "get_assets", arguments: { id: "p01" } });
+  ok(!/t=/.test(ga.result.content[0].text.match(/^ {4}(.+)$/m)[1]) && !ga.result.content[0].text.includes(A), "받기 명령에 참가자 토큰이 없다");
+  ok((await call("/api/problems", B)).j.problems.find((p) => p.id === "p01").by === "수민", "get_assets는 점유하지 않는다");
+  const sh = (c) => promisify(exec)(c, { cwd: tmp, shell: "/bin/sh" }); // 같은 프로세스의 서버가 응답해야 해서 비동기로
+  await Promise.all([sh(ga.result.content[0].text.match(/^ {4}(mkdir .+)$/m)[1]), sh(ga.result.content[0].text.match(/^ {4}(mkdir .+)$/m)[1].replaceAll("problems/", "again/"))]);
+  const dir = path.join(tmp, "problems/p01-overdue-ledger");
+  ok(fs.existsSync(path.join(dir, "prompt.md")) && fs.readdirSync(path.join(dir, "input")).length > 0 && !fs.existsSync(path.join(dir, "assets.tar.gz")) && fs.existsSync(path.join(tmp, "again/p01-overdue-ledger/input")), "get_assets 명령으로 입력 받기(동시 2건)");
+  const url = ga.result.content[0].text.match(/"(http[^"]+)"/)[1];
+  ok((await fetch(url.replace("p01-overdue-ledger", "p02-x"))).status === 403, "다른 문항 폴더에 받기 주소 재사용 → 403");
+  ok((await fetch(url.slice(0, -3) + "abc")).status === 403, "변조한 받기 주소 → 403");
+  const gw = await mcp(B, "tools/call", { name: "get_assets", arguments: { id: "p01", os: "windows" } });
+  ok(/curl\.exe/.test(gw.result.content[0].text) && /New-Item/.test(gw.result.content[0].text), "Windows용 명령");
+  const idx = JSON.parse(fs.readFileSync(path.join(ROOT, "server/problems/index.json"), "utf8"));
+  const twin = idx.find((q, i) => idx.findIndex((x) => x.folder === q.folder) !== i);
+  if (twin) ok(/같은 입력을 쓰는 문항/.test((await mcp(B, "tools/call", { name: "get_assets", arguments: { id: twin.id } })).result.content[0].text), `같은 폴더 문항 안내(${twin.id})`);
+  ok((await mcp(B, "tools/call", { name: "get_assets", arguments: { id: "p999" } })).result.isError, "없는 문항 → 오류");
+  const old = await promisify(exec)(`mkdir -p old && curl -sfL "${base}/api/bundle/p01-overdue-ledger?t=${A}" | tar -x -C old`, { cwd: tmp, shell: "/bin/sh" }).then(() => fs.existsSync(path.join(tmp, "old/prompt.md")));
+  ok(old, "옛 /api/bundle 명령도 계속 동작");
   const bad = await mcp(A, "tools/call", { name: "submit_answer", arguments: { id: "p01", answer: { x: 1 } } });
   ok(/p01: (FAIL|FORMAT)/.test(bad.result.content[0].text), `틀린 답 → ${bad.result.content[0].text.split("\n")[0]}`);
   await new Promise((r) => setTimeout(r, 1100));

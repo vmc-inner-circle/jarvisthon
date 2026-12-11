@@ -1,7 +1,7 @@
 // 자비스톤 포털·MCP·현황판 (12/11 싱크 5 최수민 — 디스코드 대신 각자 쓰던 에이전트에 MCP만 붙여 푼다)
 // - 참가자는 vibemafiaclub.com/jarvisthon/mcp 에서 구글 로그인 → 서명된 토큰을 받아 /portal 로 온다(www와 ARENA_SECRET 공유)
 // - /portal: 팔찌 색(팀) 고르기 · 팀 문제 목록 · 점유(같은 팀 중복 풀이 방지) · MCP 연결 명령
-// - /mcp: Streamable HTTP(무상태 JSON-RPC) — list_problems · get_problem · submit_answer · release_problem
+// - /mcp: Streamable HTTP(무상태 JSON-RPC) — list_problems · get_problem · get_assets · submit_answer · release_problem
 // - /board: 행사장 화면 — 팀 점수·최근 해결·마감 카운트다운
 // 채점은 practice.js의 연습 채점기를 그대로 쓴다(12/11 "풀면 통과" — 연습 입력 PASS가 곧 점수, REQUIREMENTS §0)
 import fs from "node:fs";
@@ -21,6 +21,8 @@ const POINTS = { 왕초보: 1, 초급: 3, 중급: 5, 고급: 7, 초고급: 10, .
 const ORDER = ["왕초보", "초급", "중급", "고급", "초고급"];
 const MIN_GAP_MS = 1000;
 const MAX_BODY = 2 * 1024 * 1024;
+const ASSET_TTL_MS = 30 * 60 * 1000; // get_assets가 주는 받기 주소 유효 시간 — 참가자 토큰을 셸 명령에 남기지 않는다
+const ASSET_CACHE = path.join(process.env.ARENA_ASSET_CACHE || "/tmp/jarvisthon-assets", String(Date.now())); // 프로세스마다 새로 — 문항을 고쳐 다시 띄우면 옛 묶음을 쓰지 않는다
 
 export function signToken(secret, payload) {
   const body = Buffer.from(JSON.stringify(payload)).toString("base64url");
@@ -63,6 +65,34 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
   const pointsOf = (q) => POINTS[q.difficulty] ?? 1;
   const teamOf = (uid) => state.teams[uid]?.team ?? null;
   const k = (team, id) => `${team}:${id}`;
+
+  // 같은 폴더(입력)를 쓰는 다른 문항 — 한 번 받으면 다시 받지 않아도 된다
+  function siblingsNote(q) {
+    const sib = practice.index.filter((x) => x.folder === q.folder && x.id !== q.id).map((x) => x.id);
+    return sib.length ? `\n- 같은 입력을 쓰는 문항: ${sib.join(", ")} — problems/${q.folder}/ 가 이미 있으면 다시 받지 않아도 된다.` : "";
+  }
+  const assetSig = (folder) => signToken(secret, { uid: "asset", f: folder, exp: Date.now() + ASSET_TTL_MS });
+  // 폴더별 tar.gz를 한 번만 만들고 재사용한다(동시 요청은 같은 작업을 기다린다)
+  const building = new Map();
+  function assetFile(folder) {
+    const out = path.join(ASSET_CACHE, `${folder}.tar.gz`);
+    if (fs.existsSync(out)) return Promise.resolve(out);
+    if (!building.has(folder)) {
+      fs.mkdirSync(ASSET_CACHE, { recursive: true });
+      const tmp = `${out}.${process.pid}.${Date.now()}.tmp`;
+      building.set(folder, new Promise((resolve, reject) => {
+        const t = spawn("tar", ["-czf", tmp, "-C", path.join(practice.dir, folder), "prompt.md", "input"]);
+        t.on("error", reject);
+        t.on("close", (code) => {
+          building.delete(folder);
+          if (code !== 0) return fs.rm(tmp, { force: true }, () => {}), reject(new Error(`tar ${code}`));
+          fs.renameSync(tmp, out);
+          resolve(out);
+        });
+      }));
+    }
+    return building.get(folder);
+  }
 
   function problemsFor(team, uid) {
     return practice.index.map((q) => {
@@ -148,7 +178,8 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
   // ── MCP ──────────────────────────────────────────────
   const TOOLS = [
     { name: "list_problems", description: "자비스톤 문항 목록과 우리 팀 진행 상태(해결·점유·남음). 무엇을 풀지 고를 때 부른다.", inputSchema: { type: "object", properties: { only_open: { type: "boolean", description: "true면 팀이 아직 안 푼·아무도 안 잡은 문항만" } } } },
-    { name: "get_problem", description: "문항 하나의 지문과 입력 파일 받는 명령을 돌려준다. 부르면 그 문항을 내가 점유한다(팀원이 같은 문항을 중복으로 풀지 않게). 입력은 돌려준 curl 명령을 셸에서 실행해 받는다.", inputSchema: { type: "object", properties: { id: { type: "string", description: "문항 번호. 예: p01" } }, required: ["id"] } },
+    { name: "get_problem", description: "문항 하나의 지문과 입력 파일 목록을 돌려준다. 부르면 그 문항을 내가 점유한다(팀원이 같은 문항을 중복으로 풀지 않게). 입력 파일은 get_assets로 받는다.", inputSchema: { type: "object", properties: { id: { type: "string", description: "문항 번호. 예: p01" } }, required: ["id"] } },
+    { name: "get_assets", description: "문항의 입력 파일(첨부)을 내려받는 셸 명령을 돌려준다. 돌려준 명령을 셸에서 그대로 실행하면 작업 폴더의 problems/<폴더>/input/ 에 풀린다. 점유하지 않는다. 받기 주소는 30분 동안만 유효하니 받기 직전에 부른다.", inputSchema: { type: "object", properties: { id: { type: "string", description: "문항 번호. 예: p01" }, os: { type: "string", enum: ["posix", "windows"], description: "명령을 실행할 셸. macOS·Linux·WSL·Git Bash는 posix(기본), Windows PowerShell은 windows" } }, required: ["id"] } },
     { name: "submit_answer", description: "답을 채점한다. 결과는 PASS·FAIL·FORMAT 한 단어(정답·틀린 이유는 주지 않는다). PASS면 그 자리에서 팀 점수가 들어간다. 답 형식은 지문의 「제출」 절을 따른다.", inputSchema: { type: "object", properties: { id: { type: "string", description: "문항 번호. 예: p01" }, answer: { description: "지문이 정한 형식의 답(JSON 객체·배열 또는 JSON 문자열)" } }, required: ["id", "answer"] } },
     { name: "release_problem", description: "점유한 문항을 놓는다(포기하거나 다른 팀원에게 넘길 때).", inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
   ];
@@ -174,11 +205,27 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
       const prompt = fs.readFileSync(path.join(practice.dir, q.folder, "prompt.md"), "utf8");
       const files = practice.filesOf(q.folder);
       const size = files.reduce((a, f) => a + f.size, 0);
-      const dest = `problems/${q.folder}`;
-      const cmd = `mkdir -p ${dest} && curl -sfL "${baseUrl}/api/bundle/${q.folder}?t=${token}" | tar -x -C ${dest}`;
       const preview = files.slice(0, 15).map((f) => `- input/${f.path} (${f.size}B)`).join("\n");
       return text(
-        `# ${q.id} ${q.title} — ${q.difficulty}(${pointsOf(q)}점)\n${note}\n\n## 입력 받기\n입력 파일 ${files.length}개(${(size / 1048576).toFixed(1)}MB). 셸에서 실행하면 ${dest}/ 아래에 prompt.md와 input/이 풀린다:\n\n    ${cmd}\n\n${preview}${files.length > 15 ? `\n- … 외 ${files.length - 15}개` : ""}\n\n## 지문 (prompt.md)\n${prompt}\n\n## 제출\nsubmit_answer(id="${q.id}", answer=<지문의 형식대로>)`,
+        `# ${q.id} ${q.title} — ${q.difficulty}(${pointsOf(q)}점)\n${note}\n\n## 입력 파일\n${files.length}개(${(size / 1048576).toFixed(1)}MB) — get_assets(id="${q.id}")가 주는 명령으로 problems/${q.folder}/ 에 받는다${siblingsNote(q)}\n${preview}${files.length > 15 ? `\n- … 외 ${files.length - 15}개` : ""}\n\n## 지문 (prompt.md)\n${prompt}\n\n## 제출\nsubmit_answer(id="${q.id}", answer=<지문의 형식대로>)`,
+      );
+    }
+    if (name === "get_assets") {
+      const q = practice.byId.get(String(args.id ?? "").toLowerCase());
+      if (!q) return text(`없는 문항 번호: ${args.id}`, true);
+      const files = practice.filesOf(q.folder);
+      const size = files.reduce((a, f) => a + f.size, 0);
+      const url = `${baseUrl}/api/assets/${q.folder}?d=${assetSig(q.folder)}`;
+      const dest = `problems/${q.folder}`;
+      const win = args.os === "windows";
+      const cmd = win
+        ? `New-Item -ItemType Directory -Force ${dest} | Out-Null; curl.exe -fL --retry 3 -o ${dest}\\assets.tar.gz "${url}"; if ($LASTEXITCODE -eq 0) { tar -xzf ${dest}\\assets.tar.gz -C ${dest}; Remove-Item ${dest}\\assets.tar.gz }`
+        : `mkdir -p ${dest} && curl -fL --retry 3 -o ${dest}/assets.tar.gz "${url}" && tar -xzf ${dest}/assets.tar.gz -C ${dest} && rm ${dest}/assets.tar.gz`;
+      return text(
+        `${q.id} 입력 파일 ${files.length}개(풀기 전 ${(size / 1048576).toFixed(1)}MB, 압축해 보냄). 아래 명령을 작업 폴더에서 셸로 그대로 실행한다(${win ? "PowerShell" : "bash/zsh"}). 끝나면 ${dest}/input/ 에 파일, ${dest}/prompt.md 에 지문이 있다.\n\n    ${cmd}\n\n` +
+          `- 받기 주소는 30분 뒤 만료된다. 만료(403)되면 get_assets를 다시 부른다.\n` +
+          `- curl이 접속하지 못하면(Could not resolve host 등) 에이전트 셸의 네트워크가 막힌 것이다 — 사용자에게 네트워크 허용을 요청한다(Codex: 실행 승인 또는 -c sandbox_workspace_write.network_access=true).\n` +
+          `- ${win ? "macOS·Linux 셸이면 os 없이" : "Windows PowerShell이면 os=\"windows\"로"} 다시 부른다.${siblingsNote(q)}`,
       );
     }
     if (name === "submit_answer") {
@@ -203,7 +250,7 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
       const v = ["2025-06-18", "2025-03-26", "2024-11-05"].includes(m.params?.protocolVersion) ? m.params.protocolVersion : "2025-06-18";
       return ok({
         protocolVersion: v, capabilities: { tools: {} }, serverInfo: { name: "jarvisthon", version: "1.0.0" },
-        instructions: "자비스톤 문항을 풀고 내는 MCP. list_problems로 고르고, get_problem으로 지문·입력을 받고(점유), submit_answer로 낸다. 결과는 PASS·FAIL·FORMAT 한 단어.",
+        instructions: "자비스톤 문항을 풀고 내는 MCP. list_problems로 고르고, get_problem으로 지문을 받고(점유), get_assets가 주는 셸 명령으로 입력 파일을 받아, submit_answer로 낸다. 결과는 PASS·FAIL·FORMAT 한 단어.",
       });
     }
     if (m.method === "ping") return ok({});
@@ -270,6 +317,26 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
       return json(res, 200, Array.isArray(msg) ? out : out[0]), true;
     }
 
+    const am = p.match(/^\/api\/assets\/([^/]+)$/);
+    if (am && (req.method === "GET" || req.method === "HEAD")) {
+      const sig = verifyToken(secret, url.searchParams.get("d") ?? "");
+      if (!sig || sig.uid !== "asset" || sig.f !== am[1]) return json(res, 403, { error: "받기 주소가 만료됐거나 틀렸어요 — get_assets를 다시 불러 주세요" }), true;
+      const q = practice.index.find((x) => x.folder === am[1]);
+      if (!q) return json(res, 404, { error: "없는 문항" }), true;
+      let file;
+      try {
+        file = await assetFile(q.folder);
+      } catch (e) {
+        log(`assets ${q.folder} 묶기 실패: ${e.message}`);
+        return json(res, 500, { error: "입력 묶기 실패 — 운영진에게 알려 주세요" }), true;
+      }
+      res.writeHead(200, { "content-type": "application/gzip", "content-length": fs.statSync(file).size, "content-disposition": `attachment; filename="${q.folder}.tar.gz"` });
+      if (req.method === "HEAD") return res.end(), true;
+      fs.createReadStream(file).on("error", () => res.destroy()).pipe(res);
+      return true;
+    }
+
+    // 옛 경로 — 12/11 get_problem이 준 curl|tar 명령(참가자 토큰). 이미 나간 명령이 계속 돌게 남긴다
     const bm = p.match(/^\/api\/bundle\/([^/]+)$/);
     if (bm && req.method === "GET") {
       if (!auth(req, url)) return json(res, 401, { error: "토큰" }), true;
