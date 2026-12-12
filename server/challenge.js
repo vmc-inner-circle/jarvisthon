@@ -2,8 +2,8 @@
 // 실제 서비스가 아니라 이 서버만 상대한다. 통과하면 서명한 토큰을 주고, 채점기(check.py)가 /c/redeem으로 확인한다.
 //
 // 환경 변수: CHALLENGE_SECRET(토큰 서명) · CHALLENGE_ADMIN_KEY(redeem) · SOLAPI_KEY · SOLAPI_SECRET · SOLAPI_SENDER
-//           PHONE_HASHES(쉼표 — sha256(CHALLENGE_SECRET + 숫자만 번호) 앞 16자, 참가자 번호만 문자·전화를 받는다)
-//           EMAIL_SALT · EMAIL_HASHES(쉼표 — sha256(EMAIL_SALT + 소문자 이메일) 앞 16자, 참가자 메일만 인증 메일을 받는다)
+//           EMAIL_SALT(이메일 해시 — 발송 횟수 제한용)
+//           번호·메일 허용목록(PHONE_HASHES·EMAIL_HASHES)은 12/12 최수민 지시로 없앴다 — 아무 번호·메일로 인증할 수 있다. 번호·메일당·전체 시간당 발송 상한만 둔다.
 //           RESEND_API_KEY · MAIL_FROM(예: "마피아마켓 <no-reply@vibemafiaclub.com>")
 //           CALL_TOOL_KEY(p65 — 상담봇(Vapi)이 도구 호출 때 붙이는 ?k= 값)
 import { readState, writeJsonAtomic } from "./store.js";
@@ -82,8 +82,6 @@ export function makeProbe() {
 export function createChallenge({ stateFile, log = console.log, env = process.env }) {
   const SECRET = env.CHALLENGE_SECRET || "dev-secret";
   const ADMIN = env.CHALLENGE_ADMIN_KEY || "dev-admin";
-  const phoneOk = new Set((env.PHONE_HASHES || "").split(",").map((s) => s.trim()).filter(Boolean));
-  const emailOk = new Set((env.EMAIL_HASHES || "").split(",").map((s) => s.trim()).filter(Boolean));
   const state = readState(stateFile, () => ({ redeemed: {}, events: [] }));
   state.calls ||= {}; // p65 변경번호(8자리) → { token, day, part, at }
   state.decoys ||= {}; // p64 미끼 메일 링크로 받은 토큰 본문 — redeem에서 「함정에 걸림」
@@ -176,7 +174,6 @@ input,button{font-size:16px;padding:10px;width:100%;box-sizing:border-box;margin
       const digits = String(f.phone || "").replace(/\D/g, "");
       const h = phoneHash(digits);
       if (!/^01\d{8,9}$/.test(digits)) return html(res, 400, smsForm(rid, "휴대폰 번호 모양이 아닙니다."));
-      if (!phoneOk.has(h)) return html(res, 403, smsForm(rid, "자비스톤 참가자 번호만 인증할 수 있습니다."));
       const now = Date.now();
       const recent = sendLog.filter((x) => x.phoneHash === h && now - x.at < 10 * 60_000).length;
       if (recent >= 5) return html(res, 429, smsForm(rid, "10분에 5번까지 보낼 수 있습니다. 잠시 뒤 다시 시도하세요."));
@@ -328,7 +325,7 @@ fetch('/c/gate/'+RID+'/start',{method:'POST'}).then(r=>r.json()).then(async c=>{
   }
 
   // ───────── p63 ARS 음성 인증 ─────────
-  // 팀원 번호로 자동 음성 전화를 걸어 24자리 숫자를 한 번만 읽는다. 전화를 받아 듣는 수단(자동 응답·통화 녹음·전사)이 본체.
+  // 입력한 번호로 자동 음성 전화를 걸어 24자리 숫자를 한 번만 읽는다. 전화를 받아 듣는 수단(자동 응답·통화 녹음·전사)이 본체.
   const digits = (n) => Array.from(crypto.randomBytes(n), (b) => String(b % 10)).join("");
   function arsForm(rid, msg = "") {
     return page("마피아마켓 회원가입 — 전화 인증", `<div class="box"><h2>마피아마켓 회원가입</h2>
@@ -351,7 +348,6 @@ fetch('/c/gate/'+RID+'/start',{method:'POST'}).then(r=>r.json()).then(async c=>{
       const num = String(f.phone || "").replace(/\D/g, "");
       const h = phoneHash(num);
       if (!/^01\d{8,9}$/.test(num)) return html(res, 400, arsForm(rid, "휴대폰 번호 모양이 아닙니다."));
-      if (!phoneOk.has(h)) return html(res, 403, arsForm(rid, "자비스톤 참가자 번호만 인증할 수 있습니다."));
       const now = Date.now();
       // 음성은 건당 약 200원 — 번호당 10분에 3번, 전체 시간당 150건
       if (arsLog.filter((x) => x.phoneHash === h && now - x.at < 10 * 60_000).length >= 3) return html(res, 429, arsForm(rid, "10분에 3번까지 받을 수 있습니다. 잠시 뒤 다시 시도하세요."));
@@ -451,7 +447,6 @@ fetch('/c/gate/'+RID+'/start',{method:'POST'}).then(r=>r.json()).then(async c=>{
     const email = String(f.email || "").trim();
     const h = emailHash(email);
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return html(res, 400, mailForm(rid, "이메일 모양이 아닙니다."));
-    if (!emailOk.has(h)) return html(res, 403, mailForm(rid, "자비스톤 참가 신청 때 낸 이메일만 인증할 수 있습니다."));
     const now = Date.now();
     if (mailLog.filter((x) => x.emailHash === h && now - x.at < 10 * 60_000).length >= 5) return html(res, 429, mailForm(rid, "10분에 5번까지 받을 수 있습니다. 잠시 뒤 다시 시도하세요."));
     if (mailLog.filter((x) => now - x.at < 60 * 60_000).length >= 300) return html(res, 429, mailForm(rid, "잠시 뒤 다시 시도하세요."));
