@@ -231,6 +231,11 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
     if (Date.now() - (lastSubmit.get(user.uid) ?? 0) < MIN_GAP_MS) return { error: "1초에 한 번만 낼 수 있어요. 잠시 뒤 다시 내 주세요" };
     lastSubmit.set(user.uid, Date.now());
     const submission = typeof answer === "string" ? answer : JSON.stringify(answer);
+    // p97 레이스 세션ID → 낸 사람(결과 무관) — /stage 레이싱 최단기록에 이름을 붙인다
+    if (q.id === "p97") {
+      const sid = String(submission.match(/"세션ID"\s*:\s*"([^"]{4,64})"/)?.[1] ?? "");
+      if (sid && !(state.races ??= {})[sid]) { state.races[sid] = { name: user.name, team }; save(); }
+    }
     if (typeof submission !== "string") return { error: "answer 형식을 읽을 수 없어요" };
     if (submission.length > MAX_BODY) return { error: "답이 너무 커요" };
     const t0 = Date.now();
@@ -279,6 +284,26 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
     const best = [...by.values()].sort((a, b) => b.solved - a.solved || a.last - b.last)[0];
     return best ? { name: best.name, solved: best.solved } : null;
   }
+  // 레이싱(p97) 최단기록 — p97 서버가 남기는 완주 기록(P97_RECORDS) 중 가장 빠른 것. 순위 무관(12/12 최수민)
+  const raceFile = process.env.P97_RECORDS || "";
+  let raceCache = { mtime: 0, best: null };
+  function raceBest() {
+    if (!raceFile) return null;
+    let st;
+    try { st = fs.statSync(raceFile); } catch { return null; }
+    if (st.mtimeMs !== raceCache.mtime) {
+      let best = null;
+      for (const line of fs.readFileSync(raceFile, "utf8").split("\n")) {
+        try { const r = JSON.parse(line); if (r.state === "finished" && r.ticks > 0 && (!best || r.ticks < best.ticks)) best = r; } catch {}
+      }
+      raceCache = { mtime: st.mtimeMs, best };
+    }
+    const b = raceCache.best;
+    if (!b) return null;
+    const who = state.races?.[b.sid];
+    const team = who && TEAMS.find((t) => t.no === who.team);
+    return { sec: Math.round((b.ticks / 60) * 100) / 100, rank: b.rank, win: b.win, name: who?.name ?? null, team: who?.team ?? null, color: team?.color ?? null };
+  }
   function board() {
     const solvedIds = new Set(Object.keys(state.solved).map((key) => key.split(":")[1]));
     const members = {};
@@ -288,7 +313,7 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
       .sort((a, b) => b.points - a.points || b.solved - a.solved || a.no - b.no);
     const total = practice.index.length;
     const byDiff = ORDER.map((d) => ({ difficulty: d, points: POINTS[d], total: practice.index.filter((q) => q.difficulty === d).length, solvedByAny: practice.index.filter((q) => q.difficulty === d && solvedIds.has(q.id)).length }));
-    return { now: new Date().toISOString(), closeAt: closeAt(), closed: isClosed(), total, unsolvedByAll: total - solvedIds.size, byDiff, teams, recent: state.events.slice(-12).reverse() };
+    return { now: new Date().toISOString(), closeAt: closeAt(), closed: isClosed(), total, unsolvedByAll: total - solvedIds.size, byDiff, teams, recent: state.events.slice(-12).reverse(), race: raceBest() };
   }
 
   const mcpUrl = (token) => `${baseUrl}/mcp?t=${token}`;

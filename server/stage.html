@@ -19,6 +19,9 @@
   .sub { color:var(--mute); font-size:2.4vh }
   .link { margin-left:auto; font-size:3vh; font-weight:700; color:#EDEDF2 }
   .link b { color:var(--amber); font-weight:900 }
+  .race { font-size:2.6vh; font-weight:700; color:#EDEDF2; white-space:nowrap }
+  .race b { color:var(--amber); font-weight:900; font-variant-numeric:tabular-nums; margin:0 .4vw }
+  .race small { color:var(--mute); font-weight:600; font-size:2vh }
   .head, .t { display:grid; grid-template-columns:16vw 10vw 1fr; align-items:center; gap:2vw }
   .head { color:var(--mute); font-size:1.9vh; padding:0 1.4vw }
   .rows { flex:1; display:flex; flex-direction:column; gap:1vh; min-height:0 }
@@ -50,7 +53,7 @@
 </head>
 <body>
 <div class="wrap">
-  <div class="top"><h1>JARVISTHON</h1><span class="sub">초고급 문제 해결 현황</span><span class="link">문제목록 확인: <b>vmc.so/jarvis</b></span></div>
+  <div class="top"><h1>JARVISTHON</h1><span class="sub">초고급 문제 해결 현황</span><span class="race" id="race"></span><span class="link">문제목록 확인: <b>vmc.so/jarvis</b></span></div>
   <div class="head"><div>팀</div><div>해결한 문제</div><div>해결한 초고급</div></div>
   <div class="rows" id="rows"></div>
 </div>
@@ -66,6 +69,10 @@ let playing = false, audio = null;
 async function load() {
   const B = await fetch("/api/board", { cache: "no-store" }).then((r) => r.json());
   const teams = [...B.teams].sort((a, b) => a.no - b.no);
+  const R = B.race, fmt = (s) => `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, "0")}`;
+  document.getElementById("race").innerHTML = R
+    ? `🏁 레이싱 최단기록<b>${fmt(R.sec)}</b>${R.name ? `<span style="color:${R.color ?? "inherit"}">${R.team}팀 ${esc(R.name)}</span> ` : ""}<small>(${R.rank}위${R.win ? " · 완주코드" : ""})</small>`
+    : `🏁 레이싱 최단기록 <small>아직 완주 없음</small>`;
   document.getElementById("rows").innerHTML = teams.length ? teams.map((t) => `
     <div class="t" style="border-left-color:${t.color}">
       <div class="team" style="color:${t.color}">${t.no}팀<small>${esc(t.name)}</small>${t.ace ? `<small class="ace">(Carry: ${esc(t.ace.name)} - ${t.ace.solved}문제)</small>` : ""}</div>
