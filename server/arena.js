@@ -554,6 +554,45 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
       return true;
     }
 
+    // 팀 배정 바로잡기(12/12 최수민 — 참가자가 팔찌와 다른 팀을 고른 경우). GET 목록, POST {name, team}
+    // team이 0·null이면 팀에서 뺀다(운영진 계정). 그 사람이 잘못된 팀에서 딴 첫 해결은 새 팀으로 옮기고(새 팀이 이미 풀었으면 버림),
+    // 옛 팀에 같은 문항을 푼 다른 팀원이 있으면 그 사람의 해결로 점수를 남긴다.
+    if (p === "/api/admin/team") {
+      if (!adminKey || req.headers["x-admin-key"] !== adminKey) return json(res, 401, { error: "관리자 키" }), true;
+      if (req.method === "POST") {
+        const b = await readJson(req).catch(() => ({}));
+        const to = b.team ? Number(b.team) : null;
+        if (to !== null && !TEAMS.some((t) => t.no === to)) return json(res, 400, { error: `1~${TEAMS.length} 중 하나` }), true;
+        const uids = Object.entries(state.teams).filter(([, t]) => t.name === b.name).map(([uid]) => uid);
+        if (!uids.length) return json(res, 404, { error: `${b.name}: 팀을 고른 기록이 없어요` }), true;
+        const moved = [];
+        for (const uid of uids) {
+          const prev = state.teams[uid].team;
+          if (prev === to) continue;
+          for (const key of Object.keys(state.solving)) if (key.startsWith(`${prev}:`)) delete state.solving[key]?.[uid];
+          for (const [key, s] of Object.entries(state.solved)) {
+            if (s.uid !== uid || !key.startsWith(`${prev}:`)) continue;
+            const id = key.split(":")[1];
+            delete state.solved[key];
+            const heir = Object.entries(state.personal)
+              .filter(([pk, v]) => v.team === prev && pk.endsWith(`:${id}`) && !pk.startsWith(`${uid}:`))
+              .sort((x, y) => Date.parse(x[1].at) - Date.parse(y[1].at))[0];
+            if (heir) state.solved[key] = { ...s, uid: heir[0].split(":")[0], name: heir[1].name, at: heir[1].at };
+            if (to && !state.solved[k(to, id)]) state.solved[k(to, id)] = s;
+            moved.push({ id, from: prev, to: to && state.solved[k(to, id)] === s ? to : null, keptBy: heir?.[1].name ?? null });
+          }
+          for (const [pk, v] of Object.entries(state.personal)) if (pk.startsWith(`${uid}:`)) v.team = to;
+          for (const e of state.events) if (e.name === b.name && e.team === prev) e.team = to;
+          if (to) state.teams[uid] = { ...state.teams[uid], team: to, at: new Date().toISOString() };
+          else delete state.teams[uid];
+        }
+        save();
+        log(`admin team ${b.name} → ${to ?? "없음"} (${moved.length}문항 이동)`);
+        return json(res, 200, { name: b.name, team: to, moved }), true;
+      }
+      return json(res, 200, Object.entries(state.teams).map(([uid, t]) => ({ uid, ...t }))), true;
+    }
+
     if (!p.startsWith("/api/")) return false;
     const a = auth(req, url);
     if (!a) return json(res, 401, { error: "로그인이 만료됐어요. vibemafiaclub.com/jarvisthon/mcp 에서 다시 들어와 주세요" }), true;

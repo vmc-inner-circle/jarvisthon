@@ -55,7 +55,7 @@ if (process.argv.includes("--serve")) {
   ok(init.result?.serverInfo?.name === "jarvisthon", "initialize");
   ok((await call("/api/me", A)).j.mcp?.client === "t", "MCP 연결 뒤 포털에 '연결됨 · 클라이언트 이름'");
   const tl = await mcp(A, "tools/list", {});
-  ok(tl.result.tools.length === 5 && tl.result.tools.some((t) => t.name === "stop_solving") && !tl.result.tools.some((t) => t.name === "release_problem"), "tools/list 5개");
+  ok(tl.result.tools.length === 6 && tl.result.tools.some((t) => t.name === "stop_solving") && !tl.result.tools.some((t) => t.name === "release_problem"), "tools/list 6개(report_usage 포함)");
   const gp = await mcp(A, "tools/call", { name: "get_problem", arguments: { id: "p01" } });
   ok(/풀고 있는 사람/.test(gp.result.content[0].text), "get_problem이 풀이 중 표시");
   const pb = (await call("/api/problems", B)).j.problems.find((p) => p.id === "p01");
@@ -158,6 +158,20 @@ if (process.argv.includes("--serve")) {
   await new Promise((r) => setTimeout(r, 1100));
   const r10b = (await mcp(crowd[1], "tools/call", { name: "submit_answer", arguments: { id: "p10", answer: { top_receivable_branch: "홍대점" }, method: how } })).result;
   ok(/p10: FAIL/.test(r10) && r10b.isError && /상한 1번/.test(r10b.content[0].text), "p10은 한 번 틀리면 더 못 낸다");
+  // 운영진 팀 바로잡기(12/12) — 수민(3팀 p01 첫 해결)을 4팀으로: 3팀 점수는 같이 푼 명근 이름으로 남고, 4팀에 p01이 들어간다
+  const adm = (b) => fetch(base + "/api/admin/team", { method: b ? "POST" : "GET", headers: { "x-admin-key": "adm" }, body: b && JSON.stringify(b) }).then(async (r) => ({ status: r.status, j: await r.json() }));
+  ok((await fetch(base + "/api/admin/team", { method: "POST", body: "{}" })).status === 401, "팀 바로잡기는 관리자 키 필요");
+  const mv = await adm({ name: "수민", team: 4 });
+  ok(mv.j.team === 4 && mv.j.moved.some((m) => m.id === "p01" && m.to === 4 && m.keptBy === "명근"), "잘못된 팀에서 딴 해결을 새 팀으로 옮기고 옛 팀은 같이 푼 팀원 이름으로 남긴다");
+  ok((await call("/api/me", A)).j.team === 4, "옮긴 사람의 팀이 바뀐다");
+  const bt = (await call("/api/board", "")).j.teams;
+  ok(bt.find((t) => t.no === 3).solved >= 1 && bt.find((t) => t.no === 4).solved === 1 && bt.find((t) => t.no === 4).members.includes("수민"), "현황판에 두 팀 점수·멤버 반영");
+  const C = signToken(SECRET, { uid: "u-staff", name: "운영진", exp });
+  await call("/api/team", C, { team: 8 });
+  ok((await adm({ name: "운영진", team: 0 })).j.team === null && (await call("/api/me", C)).j.team === null, "team 0이면 팀에서 뺀다");
+  ok((await adm({ name: "없는사람", team: 2 })).status === 404, "팀 고른 기록 없는 이름은 404");
+  ok((await adm()).j.some((t) => t.name === "수민" && t.team === 4), "GET으로 배정 목록");
+  await adm({ name: "수민", team: 3 });
   await fetch(base + "/api/admin/config", { method: "POST", headers: { "x-admin-key": "adm" }, body: JSON.stringify({ closeAt: new Date(Date.now() - 1000).toISOString() }) });
   const closed = await mcp(B, "tools/call", { name: "submit_answer", arguments: { id: "p02", answer: {}, method: how } });
   ok(/마감/.test(closed.result.content[0].text), "마감 뒤 제출 거절");
