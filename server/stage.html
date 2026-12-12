@@ -68,7 +68,7 @@ async function load() {
       <div class="team" style="color:${t.color}">${t.no}팀<small>${esc(t.name)}</small></div>
       <div class="cnt">${t.solved}<small>문제</small></div>
       <div class="chips">${t.ultra.map((u) => `<span class="chip" style="background:${t.color}"><b>${esc(u.id)}</b><span>${esc(u.title)}</span></span>`).join("")}</div>
-    </div>`).join("") : `<div class="empty">아직 팀이 없어요 — 포털에서 팔찌 색을 고르면 여기에 나와요</div>`;
+    </div>`).join("") : `<div class="empty">아직 팀이 없어요 — 포털에서 팀을 고르면 여기에 나와요</div>`;
   const first = !seen, fresh = [];
   seen ??= new Set();
   for (const t of teams) for (const u of t.ultra) {

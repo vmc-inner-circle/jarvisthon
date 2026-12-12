@@ -1,6 +1,6 @@
 // 자비스톤 포털·MCP·현황판 (12/11 싱크 5 최수민 — 디스코드 대신 각자 쓰던 에이전트에 MCP만 붙여 푼다)
 // - 참가자는 vibemafiaclub.com/jarvisthon/mcp 에서 구글 로그인 → 서명된 토큰을 받아 /portal 로 온다(www와 ARENA_SECRET 공유)
-// - /portal: 팔찌 색(팀) 고르기 · 팀 문제 목록·상세(지문) · 지금 풀고 있는 사람 · MCP 연결 명령
+// - /portal: 팀 고르기 · 팀 문제 목록·상세(지문) · 지금 풀고 있는 사람 · MCP 연결 명령
 //   (12/11 밤 최수민: 점유 개념은 없앤다 — 한 문항을 여럿이 같이 풀 수 있고, 풀고 있는 사람 목록만 보인다)
 // - /mcp: Streamable HTTP(무상태 JSON-RPC) — list_problems · get_problem · get_assets · submit_answer · stop_solving · report_usage
 // - report_usage(12/12 최수민 "소모한 토큰량과 모델을 주기적으로 전송"): 모델은 자기 토큰을 모르므로 셸 명령이 이 폴더의 Claude Code·Codex 세션 로그에서
@@ -209,7 +209,7 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
 
   async function submit(user, id, answer, method) {
     const team = teamOf(user.uid);
-    if (!team) return { error: "포털에서 팀(팔찌 색)을 먼저 골라 주세요" };
+    if (!team) return { error: "포털에서 팀을 먼저 골라 주세요" };
     if (isClosed()) return { error: "제출이 마감됐어요" };
     const q = practice.byId.get(String(id ?? "").toLowerCase());
     if (!q) return { error: `없는 문항 번호: ${id}` };
@@ -326,13 +326,13 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
 
   async function callTool(user, token, name, args = {}) {
     const team = teamOf(user.uid);
-    const needTeam = () => text(`아직 팀이 없어요. 포털에서 팔찌 색(팀)을 먼저 골라 주세요: ${baseUrl}/portal`, true);
+    const needTeam = () => text(`아직 팀이 없어요. 포털에서 팀을 먼저 골라 주세요: ${baseUrl}/portal`, true);
     if (name === "report_usage") {
       const win = args.os === "windows";
       return text(`아래 명령을 지금 작업 폴더에서 셸로 그대로 실행한다(${win ? "PowerShell" : "bash/zsh"}). 이 폴더의 Claude Code·Codex 세션 로그에서 모델 이름과 토큰 숫자만 뽑아 운영진 서버로 보낸다(대화 내용은 보내지 않는다). 끝나면 받은 합계가 한 줄로 찍힌다.\n\n    ${usageCommand(user, win)}\n\n- 주소는 30분 뒤 만료된다. 다음 보고 때는 report_usage를 다시 부른다.\n- ${win ? "macOS·Linux 셸이면 os 없이" : "Windows PowerShell이면 os=\"windows\"로"} 다시 부른다.`);
     }
     if (!isOpen() && name !== "stop_solving" && name !== "release_problem")
-      return text(`MCP 연결은 잘 됐어요. 문제는 ${openLabel()}에 공개돼요 — 그때 list_problems를 다시 불러 주세요.${team ? "" : ` 그 전에 포털에서 팔찌 색(팀)을 골라 두세요: ${baseUrl}/portal`}`);
+      return text(`MCP 연결은 잘 됐어요. 문제는 ${openLabel()}에 공개돼요 — 그때 list_problems를 다시 불러 주세요.${team ? "" : ` 그 전에 포털에서 팀을 골라 두세요: ${baseUrl}/portal`}`);
     if (name === "list_problems") {
       if (!team) return needTeam();
       const list = problemsFor(team, user.uid).filter((p) => !args.only_open || p.status !== "solved");

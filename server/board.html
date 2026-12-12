@@ -55,7 +55,7 @@ async function load() {
   document.getElementById("teams").innerHTML = B.teams.length ? B.teams.map((t, i) => `
     <div class="t"><div class="rank">${i + 1}</div><div class="name" style="color:${t.color}">TEAM ${t.no} · ${esc(t.name)}</div>
     <div class="bar"><i style="width:${(t.points / max) * 100}%;background:${t.color}"></i></div>
-    <div class="pts">${t.points}<small>${t.solved}문항</small></div></div>`).join("") : `<div class="empty">아직 팀이 없어요 — 포털에서 팔찌 색을 고르면 여기에 나와요</div>`;
+    <div class="pts">${t.points}<small>${t.solved}문항</small></div></div>`).join("") : `<div class="empty">아직 팀이 없어요 — 포털에서 팀을 고르면 여기에 나와요</div>`;
   document.getElementById("diffs").innerHTML = B.byDiff.map((d) => `<div><b>${d.solvedByAny}/${d.total}</b><span>${d.difficulty} · ${d.points}점</span></div>`).join("");
   document.getElementById("sub").textContent = `아무도 못 푼 문제 ${B.unsolvedByAll}개`;
   const teamColor = Object.fromEntries(B.teams.map((t) => [t.no, t.color]));

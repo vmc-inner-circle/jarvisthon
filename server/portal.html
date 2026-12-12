@@ -140,7 +140,7 @@ function render() {
     <p class="mute">아래 글을 그대로 복사해 쓰던 에이전트(Claude Code·Codex 등)에 붙여 넣으세요. 링크에는 내 로그인 토큰이 들어 있어요 — 남에게 주지 마세요. 팀(팔찌)은 현장에서 정해지니 지금은 연결만 해 두세요.</p>
     <div class="row-copy"><pre id="c0">${esc(`${me.mcpUrl}\n\n위 링크의 MCP를 연결해줘`)}</pre><button class="copy" onclick="copyFrom(this,'c0')">복사</button></div>
   </details></div>`;
-    h += `<div class="card"><h2>내 팔찌 색을 골라 주세요</h2><p class="mute">팔찌의 TEAM 번호·색이 우리 팀이에요. 고른 팀으로 점수가 쌓여요.</p><div class="teams">${teams.map((x) => `<button style="background:${x.color}" onclick="pickTeam(${x.no})">TEAM ${x.no}<br><small>${esc(x.name)}</small></button>`).join("")}</div></div>`;
+    h += `<div class="card"><h2>내 팀을 골라 주세요</h2><p class="mute">팔찌의 TEAM 번호·색이 우리 팀이에요. 고른 팀으로 점수가 쌓여요.</p><div class="teams">${teams.map((x) => `<button style="background:${x.color}" onclick="pickTeam(${x.no})">TEAM ${x.no}<br><small>${esc(x.name)}</small></button>`).join("")}</div></div>`;
     app.innerHTML = h; return;
   }
   const s = data.score;
