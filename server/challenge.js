@@ -6,6 +6,7 @@
 //           EMAIL_SALT · EMAIL_HASHES(쉼표 — sha256(EMAIL_SALT + 소문자 이메일) 앞 16자, 참가자 메일만 인증 메일을 받는다)
 //           RESEND_API_KEY · MAIL_FROM(예: "마피아마켓 <no-reply@vibemafiaclub.com>")
 //           CALL_TOOL_KEY(p65 — 상담봇(Vapi)이 도구 호출 때 붙이는 ?k= 값)
+import { readState, writeJsonAtomic } from "./store.js";
 import fs from "node:fs";
 import crypto from "node:crypto";
 
@@ -83,10 +84,10 @@ export function createChallenge({ stateFile, log = console.log, env = process.en
   const ADMIN = env.CHALLENGE_ADMIN_KEY || "dev-admin";
   const phoneOk = new Set((env.PHONE_HASHES || "").split(",").map((s) => s.trim()).filter(Boolean));
   const emailOk = new Set((env.EMAIL_HASHES || "").split(",").map((s) => s.trim()).filter(Boolean));
-  const state = fs.existsSync(stateFile) ? JSON.parse(fs.readFileSync(stateFile, "utf8")) : { redeemed: {}, events: [] };
+  const state = readState(stateFile, () => ({ redeemed: {}, events: [] }));
   state.calls ||= {}; // p65 변경번호(8자리) → { token, day, part, at }
   state.decoys ||= {}; // p64 미끼 메일 링크로 받은 토큰 본문 — redeem에서 「함정에 걸림」
-  const save = () => fs.writeFileSync(stateFile, JSON.stringify(state));
+  const save = () => writeJsonAtomic(stateFile, state);
   const sms = new Map(); // sid → { rid, phoneHash, code, sentAt, tries }
   const gates = new Map(); // gid → { rid, pow, gap, issuedAt, want }
   const sendLog = []; // { at, phoneHash }

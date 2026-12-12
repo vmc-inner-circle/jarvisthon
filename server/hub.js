@@ -1,5 +1,6 @@
 // 런타임(참가자 PC)과 채팅(디스코드)을 잇는 중계. 디스코드를 모르는 부분만 둔다 —
 // 채팅 쪽은 adapter({ start, notice })로 받는다. 테스트는 가짜 adapter로 돈다.
+import { readState, writeJsonAtomic } from "./store.js";
 import fs from "node:fs";
 import crypto from "node:crypto";
 
@@ -14,14 +15,10 @@ export function createHub({ stateFile, adapter, log = console.log }) {
   const lastOffline = new Map(); // userId → ms
 
   function load() {
-    try {
-      return JSON.parse(fs.readFileSync(stateFile, "utf8"));
-    } catch {
-      return { runtimes: {} };
-    }
+    return stateFile ? readState(stateFile, () => ({ runtimes: {} })) : { runtimes: {} };
   }
   function save() {
-    if (stateFile) fs.writeFileSync(stateFile, JSON.stringify(state, null, 2));
+    if (stateFile) writeJsonAtomic(stateFile, state, 2);
   }
   const keyOfUser = (userId) =>
     Object.keys(state.runtimes).find((k) => state.runtimes[k].userId === userId);

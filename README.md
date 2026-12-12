@@ -81,6 +81,8 @@ uv run server/ship.py --verify    # 빌드·배포 없이 배포본 대조 + 포
 fly logs -a jarvisthon
 ```
 
+**상태 파일 보호(12/12)**: `/data/arena.json`(점수판)·`state.json`·`challenge.json`은 임시 파일에 쓰고 바꿔 끼운다(`server/store.js`) — 저장 중 0바이트인 순간이 없다. 종료 신호(배포·재시작)를 받으면 모아 둔 점수 저장을 마치고 끈다. 본 파일을 못 읽으면 `/data/backups/<이름>-<시각>.json` 중 최신 정상본으로 시작하고(로그 `[store]`), 그것도 없으면 빈 판으로 덮어쓰지 않고 멈춘다. `ship.py`는 배포 직전 이 백업을 뜨고(JSON 확인), 배포 뒤 팀별 해결 수가 줄었는지 대조한다. 되돌리기는 `ship.py`가 실패 때 출력하는 명령(복사 후 `pkill -9`)을 쓴다 — `fly machine restart`는 종료 저장이 지금 상태로 다시 덮어쓴다.
+
 로컬에서 띄울 때:
 
 ```bash

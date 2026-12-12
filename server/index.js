@@ -61,6 +61,15 @@ const server = http.createServer((req, res) => {
 });
 process.on("unhandledRejection", (e) => console.error("unhandledRejection", e));
 process.on("uncaughtException", (e) => console.error("uncaughtException", e));
+// 배포·재시작 때 Fly가 SIGINT(기본)를 보낸다 — 모아 둔 점수 저장을 마저 쓰고 끈다(12/12). hub·challenge는 바뀔 때 바로 쓴다
+let closing = false;
+for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => {
+  if (closing) return;
+  closing = true;
+  console.log(`[shutdown] ${sig} — 점수 저장을 마치고 끈다`);
+  try { arena.flush(); } catch (e) { console.error("[shutdown] 저장 실패", e); }
+  process.exit(0);
+});
 const wss = new WebSocketServer({ server, path: "/runtime" });
 wss.on("connection", (ws) => hub.onRuntime(ws));
 server.listen(PORT, () => console.log(`jarvisthon server :${PORT}`));

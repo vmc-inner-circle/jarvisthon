@@ -4,7 +4,7 @@
 """문항 묶음 빌드 → 배포본과 대조 → 배포 → 배포 뒤 재대조 · 포트 점검을 한 번에.
 
   uv run server/ship.py --dry-run      # 빌드하고 배포본과 무엇이 다른지만 본다(배포 안 함)
-  uv run server/ship.py                # 위 + fly deploy + 배포 뒤 대조·포트 점검
+  uv run server/ship.py                # 위 + 상태 백업·점수 스냅샷 + fly deploy + 배포 뒤 대조·포트 점검·점수 대조
   uv run server/ship.py --verify       # 빌드·배포 없이 지금 server/problems/와 배포본 대조 + 포트 점검
 
 문항 원본은 이 레포 옆 ../jarvisthon-problems(JARVISTHON_PROBLEMS로 바꿀 수 있다).
@@ -139,6 +139,47 @@ def check_ports() -> int:
     return bad
 
 
+STATE_FILES = ("arena", "state", "challenge")  # /data/<이름>.json — 점수판·런타임 연결·관문
+
+
+def backup_state() -> str:
+    """배포 직전 /data/<이름>.json을 /data/backups/<이름>-<시각>.json으로 복사하고, 다시 읽어 JSON인지 확인한다.
+    새 서버가 본 파일을 못 읽으면 이 백업 중 최신 정상본으로 시작한다(store.js). 옛 서버는 덮어쓰기 저장이라
+    복사 순간 파일이 0바이트일 수 있어 확인될 때까지 다시 뜬다(12/12)."""
+    import json
+    ts = time.strftime("%Y%m%dT%H%M%SZ", time.gmtime())
+    for name in STATE_FILES:
+        dst = f"/data/backups/{name}-{ts}.json"
+        for attempt in range(1, 6):
+            sh(["fly", "ssh", "console", "-a", APP, "-C",
+                f"sh -c 'mkdir -p /data/backups && test -f /data/{name}.json && cp /data/{name}.json {dst} || true'"])
+            txt = sh(["fly", "ssh", "console", "-a", APP, "-C", f"cat {dst}"], check=False)
+            if "No such file" in txt and attempt == 1:
+                print(f"  {name}: 본 파일 없음 — 건너뜀")
+                break
+            try:
+                json.loads(txt)
+                print(f"  {name}: {dst} ({len(txt.encode())}바이트, JSON 확인)")
+                break
+            except ValueError:
+                print(f"  {name}: 복사본이 JSON이 아님({len(txt.encode())}바이트) — 다시 뜬다({attempt}/5)")
+                time.sleep(1)
+        else:
+            sys.exit(f"{name} 백업을 확인하지 못했다 — 배포하지 않는다")
+    return ts
+
+
+def board_counts() -> dict[int, int]:
+    import json
+    for _ in range(30):
+        try:
+            with urllib.request.urlopen(urllib.request.Request(f"https://{HOST}/api/board", headers={"User-Agent": "ship.py"}), timeout=10) as r:
+                return {t["no"]: t["solved"] for t in json.load(r)["teams"]}
+        except Exception:  # noqa: BLE001 — 재시작 중
+            time.sleep(2)
+    sys.exit("/api/board를 받지 못했다")
+
+
 def main() -> int:
     args = set(sys.argv[1:])
     # 빌드 → 대조 → 배포 동안 server/problems/를 혼자 쓴다 — 동시에 돌면 파일이 빠진 묶음이 나간다(12/12 p15)
@@ -175,6 +216,11 @@ def main() -> int:
     if diff == 0:
         print("\n배포본과 같다 — 배포할 것 없음")
         return 0
+    t = step("상태 백업(/data/backups) · 팀별 해결 수 스냅샷")
+    ts = backup_state()
+    before = board_counts()
+    print("  " + " · ".join(f"{k}팀 {v}" for k, v in sorted(before.items())))
+    done(t)
     t = step("fly deploy")
     r = subprocess.run(["fly", "deploy", "--remote-only", "--ha=false"], cwd=SERVER)
     if r.returncode:
@@ -186,8 +232,18 @@ def main() -> int:
     t = step("포트 점검")
     bad = check_ports()
     done(t)
-    print("\n" + ("✅ 배포본 = 빌드, 포트 정상" if diff == 0 and bad == 0 else f"❌ 엄격 차이 {diff} · 포트 실패 {bad}"))
-    return 0 if diff == 0 and bad == 0 else 1
+    t = step("점수 대조 — 팀별 해결 수가 배포 전보다 줄면 안 된다")
+    after = board_counts()
+    lost = {k: (v, after.get(k, 0)) for k, v in before.items() if after.get(k, 0) < v}
+    print("  " + " · ".join(f"{k}팀 {before.get(k, 0)}→{v}" for k, v in sorted(after.items())))
+    if lost:
+        # 되돌릴 때 restart를 쓰면 종료 저장(flush)이 지금 상태로 다시 덮어쓴다 — 복사 뒤 node를 -9로 내려 저장 없이 재시작시킨다
+        print(f"  ❌ 줄어든 팀: {lost} — fly logs -a {APP}에서 [store] 줄을 먼저 본다. 되돌리기(배포 직전 백업으로): "
+              f"fly ssh console -a {APP} -C \"sh -c 'cp /data/backups/arena-{ts}.json /data/arena.json && pkill -9 -f index.js'\"")
+    done(t)
+    ok = diff == 0 and bad == 0 and not lost
+    print("\n" + ("✅ 배포본 = 빌드, 포트 정상, 점수 유지" if ok else f"❌ 엄격 차이 {diff} · 포트 실패 {bad} · 점수 줄어든 팀 {len(lost)}"))
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

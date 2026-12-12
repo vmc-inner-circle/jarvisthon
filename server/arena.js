@@ -8,6 +8,7 @@
 // - /board: 행사장 화면 — 팀 점수·최근 해결·마감 카운트다운
 // - /stage: 행사장 화면 — 팀별 해결 수·초고급 해결 칩, 팀이 초고급을 처음 풀면 소리·컨페티·5초 배너(12/11 최수민)
 // 채점은 practice.js의 연습 채점기를 그대로 쓴다(12/11 "풀면 통과" — 연습 입력 PASS가 곧 점수, REQUIREMENTS §0)
+import { readState, writeJsonAtomic } from "./store.js";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -73,21 +74,28 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
   let saveTimer = null;
 
   function load() {
-    try {
-      const st = { teams: {}, solving: {}, solved: {}, personal: {}, events: [], config: {}, mcp: {}, fails: {}, usage: {}, ...JSON.parse(fs.readFileSync(stateFile, "utf8")) };
+    {
+      const st = { teams: {}, solving: {}, solved: {}, personal: {}, events: [], config: {}, mcp: {}, fails: {}, usage: {}, ...readState(stateFile, () => ({})) };
       // 개인 해결 기록(12/11 추가) — 옛 파일은 팀 첫 해결자를 옮겨 채운다
       for (const [key, s] of Object.entries(st.solved)) { const [team, id] = key.split(":"); st.personal[`${s.uid}:${id}`] ??= { name: s.name, team: Number(team), at: s.at }; }
       // 옛 점유(claims) 기록은 '풀고 있는 사람'으로 옮긴다
       for (const [key, c] of Object.entries(st.claims ?? {})) (st.solving[key] ??= {})[c.uid] = { name: c.name, at: c.at };
       delete st.claims;
       return st;
-    } catch {
-      return { teams: {}, solving: {}, solved: {}, personal: {}, events: [], config: {}, mcp: {}, fails: {}, usage: {} };
     }
   }
+  // 바뀐 것을 0.2초 모아 한 번에 쓴다. 종료 신호를 받으면 index.js가 flush()로 남은 것을 마저 쓴다
+  let dirty = false;
   function save() {
+    dirty = true;
     clearTimeout(saveTimer);
-    saveTimer = setTimeout(() => fs.writeFile(stateFile, JSON.stringify(state), () => {}), 200);
+    saveTimer = setTimeout(flush, 200);
+  }
+  function flush() {
+    clearTimeout(saveTimer);
+    if (!dirty) return;
+    dirty = false;
+    try { writeJsonAtomic(stateFile, state); } catch (e) { dirty = true; console.error(`[arena] 저장 실패: ${e.message}`); }
   }
   const closeAt = () => state.config.closeAt || process.env.ARENA_CLOSE_AT || null;
   const isClosed = () => !!closeAt() && Date.now() >= Date.parse(closeAt());
@@ -455,7 +463,7 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
     return user ? { user: { uid: user.uid, name: String(user.name || "참가자").slice(0, 40) }, token } : null;
   }
 
-  return async function handle(req, res) {
+  const handle = async function handle(req, res) {
     const url = new URL(req.url, "http://x");
     const p = url.pathname;
     if (p === "/portal" || p === "/portal/") return page(res, "portal.html"), true;
@@ -650,4 +658,6 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
     }
     return json(res, 404, { error: "없는 주소" }), true;
   };
+  handle.flush = flush;
+  return handle;
 }
