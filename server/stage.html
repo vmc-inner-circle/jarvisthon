@@ -22,7 +22,7 @@
   .race { font-size:2.6vh; font-weight:700; color:#EDEDF2; white-space:nowrap }
   .race b { color:var(--amber); font-weight:900; font-variant-numeric:tabular-nums; margin:0 .4vw }
   .race small { color:var(--mute); font-weight:600; font-size:2vh }
-  .head, .t { display:grid; grid-template-columns:16vw 10vw 1fr; align-items:center; gap:2vw }
+  .head, .t { display:grid; grid-template-columns:14vw 8vw 1fr; align-items:center; gap:1.4vw }
   .head { color:var(--mute); font-size:1.9vh; padding:0 1.4vw }
   .rows { flex:1; display:flex; flex-direction:column; gap:1vh; min-height:0 }
   .t { flex:1; max-height:10vh; min-height:0; padding:0 1.4vw; border:1px solid var(--line); border-radius:1.2vh; border-left-width:1.2vh; background:var(--ink); position:relative }
@@ -31,11 +31,12 @@
   .team .ace { display:block; margin-left:0; margin-top:.5vh; font-size:1.8vh; color:#EDEDF2; overflow:hidden; text-overflow:ellipsis }
   .cnt { font-size:4.4vh; font-weight:800; font-variant-numeric:tabular-nums }
   .cnt small { font-size:2vh; color:var(--mute); font-weight:500; margin-left:.3vw }
-  .chips { display:flex; gap:.6vw; overflow:hidden; white-space:nowrap }
+  .chips { display:flex; gap:.5vw; overflow:hidden; white-space:nowrap }
   /* 칩 문구가 짧아져(CHIP) 5개가 한 줄에 다 들어간다 — 줄이지 않는다 */
-  .chip { display:inline-flex; align-items:center; gap:.5vw; padding:.7vh .9vw; border-radius:99px; font-size:2.2vh; font-weight:700; color:#111; flex:none }
+  .chip { display:inline-flex; align-items:center; gap:.4vw; padding:.7vh .8vw; border-radius:99px; font-size:2.1vh; font-weight:700; color:#111; flex:none }
   .chip b { flex:none }
   .chip b { font-weight:900 }
+  .chip .rt { font-style:normal; font-weight:800; font-variant-numeric:tabular-nums; background:rgba(0,0,0,.18); padding:.2vh .6vw; border-radius:99px }
   .chip span { overflow:hidden; text-overflow:ellipsis }
   .empty { color:var(--mute); font-size:2.6vh; margin:auto }
 
@@ -70,6 +71,7 @@ const queue = [];
 let playing = false, audio = null;
 
 // 행은 팀 번호로 붙잡아 두고 내용만 바꾼다 — 순서가 바뀌면 FLIP(옛 자리 → 새 자리)으로 미끄러진다
+const fmt = (s) => `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, "0")}`; // 레이스 시간 1:19.23
 const rowEls = new Map();
 function renderRows(teams) {
   const box = document.getElementById("rows");
@@ -85,7 +87,7 @@ function renderRows(teams) {
     const html = `
       <div class="team" style="color:${t.color}">${t.no}팀<small>${esc(t.name)}</small>${t.ace ? `<small class="ace">(Carry: ${esc(t.ace.name)} - ${t.ace.solved}문제)</small>` : ""}</div>
       <div class="cnt">${t.solved}<small>문제</small></div>
-      <div class="chips">${t.ultra.map((u) => `<span class="chip" style="background:${t.color}"><b>${esc(u.id)}</b><span>${esc(CHIP[u.id] ?? u.title)}</span></span>`).join("")}</div>`;
+      <div class="chips">${t.ultra.map((u) => `<span class="chip" style="background:${t.color}"><b>${esc(u.id)}</b><span>${esc(CHIP[u.id] ?? u.title)}</span>${u.id === "p97" && t.race ? `<i class="rt">${fmt(t.race.sec)} · ${t.race.rank}위</i>` : ""}</span>`).join("")}</div>`;
     if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
     box.appendChild(el); // 이미 있으면 새 순서 자리로 옮겨진다
   }
@@ -106,7 +108,7 @@ async function load() {
   const B = await fetch("/api/board", { cache: "no-store" }).then((r) => r.json());
   // 푼 문제 많은 순(같으면 초고급 많은 순 → 팀 번호) — 순서가 바뀌면 행이 미끄러져 자리를 바꾼다(12/12 최수민)
   const teams = [...B.teams].sort((a, b) => b.solved - a.solved || b.ultra.length - a.ultra.length || a.no - b.no);
-  const R = B.race, fmt = (s) => `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, "0")}`;
+  const R = B.race;
   document.getElementById("race").innerHTML = R
     ? `🏁 레이싱 최단기록<b>${fmt(R.sec)}</b>${R.name ? `<span style="color:${R.color ?? "inherit"}">${R.team}팀 ${esc(R.name)}</span> ` : ""}<small>(${R.rank}위${R.win ? " · 완주코드" : ""})</small>`
     : `🏁 레이싱 최단기록 <small>아직 완주 없음</small>`;

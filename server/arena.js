@@ -298,17 +298,23 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
   }
   // 레이싱(p97) 최단기록 — p97 서버가 남기는 완주 기록(P97_RECORDS) 중 가장 빠른 것. 순위 무관(12/12 최수민)
   const raceFile = process.env.P97_RECORDS || "";
-  let raceCache = { mtime: 0, best: null };
+  let raceCache = { mtime: 0, best: null, finished: new Map() };
   function raceBest() {
     if (!raceFile) return null;
     let st;
     try { st = fs.statSync(raceFile); } catch { return null; }
     if (st.mtimeMs !== raceCache.mtime) {
       let best = null;
+      const finished = new Map(); // sid → 완주 기록 — 팀별 최단기록(raceOfTeam)용
       for (const line of fs.readFileSync(raceFile, "utf8").split("\n")) {
-        try { const r = JSON.parse(line); if (r.state === "finished" && r.ticks > 0 && (!best || r.ticks < best.ticks)) best = r; } catch {}
+        try {
+          const r = JSON.parse(line);
+          if (r.state !== "finished" || !(r.ticks > 0)) continue;
+          finished.set(r.sid, r);
+          if (!best || r.ticks < best.ticks) best = r;
+        } catch {}
       }
-      raceCache = { mtime: st.mtimeMs, best };
+      raceCache = { mtime: st.mtimeMs, best, finished };
     }
     const b = raceCache.best;
     if (!b) return null;
@@ -316,12 +322,23 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
     const team = who && TEAMS.find((t) => t.no === who.team);
     return { sec: Math.round((b.ticks / 60) * 100) / 100, rank: b.rank, win: b.win, name: who?.name ?? null, team: who?.team ?? null, color: team?.color ?? null };
   }
+  // 팀의 레이싱 최단기록 — 그 팀이 p97로 낸 세션 중 완주한 가장 빠른 레이스와 그 등수(/stage 'p97 레이싱 1등' 칩용, 12/12 최수민)
+  function raceOfTeam(no) {
+    raceBest(); // 캐시 갱신
+    let best = null;
+    for (const [sid, who] of Object.entries(state.races ?? {})) {
+      if (who.team !== no) continue;
+      const r = raceCache.finished?.get(sid);
+      if (r && (!best || r.ticks < best.ticks || (r.ticks === best.ticks && r.rank < best.rank))) best = r;
+    }
+    return best ? { sec: Math.round((best.ticks / 60) * 100) / 100, rank: best.rank } : null;
+  }
   function board() {
     const solvedIds = new Set(Object.keys(state.solved).map((key) => key.split(":")[1]));
     const members = {};
     for (const t of Object.values(state.teams)) (members[t.team] ??= []).push(t.name);
     const teams = TEAMS.filter((t) => members[t.no]?.length || Object.keys(state.solved).some((key) => key.startsWith(`${t.no}:`)))
-      .map((t) => ({ ...t, members: members[t.no] ?? [], ...teamScore(t.no), ultra: ultraOf(t.no), ace: aceOf(t.no) }))
+      .map((t) => ({ ...t, members: members[t.no] ?? [], ...teamScore(t.no), ultra: ultraOf(t.no), ace: aceOf(t.no), race: raceOfTeam(t.no) }))
       .sort((a, b) => b.points - a.points || b.solved - a.solved || a.no - b.no);
     const total = practice.index.length;
     const byDiff = ORDER.map((d) => ({ difficulty: d, points: POINTS[d], total: practice.index.filter((q) => q.difficulty === d).length, solvedByAny: practice.index.filter((q) => q.difficulty === d && solvedIds.has(q.id)).length }));
