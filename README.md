@@ -65,6 +65,7 @@ npx github:vmc-inner-circle/jarvisthon
 - 기록: `/data/arena.json`(팀·풀고 있는 사람·해결) · `/data/practice.jsonl`(`source: "mcp"` — 시상 전 감사용 시각·사람·팀)
 - 토큰: www가 `JARVISTHON_ARENA_SECRET`(Vercel)으로 서명, 서버는 `ARENA_SECRET`(fly secrets, 같은 값)으로 확인. 만료 12/13 06:00
 - 토큰 사용량(12/12): MCP `report_usage`가 작업 폴더의 Claude Code(`~/.claude/projects/<폴더>`)·Codex(`~/.codex/sessions`, 그 폴더 cwd만) 세션 로그에서 모델·토큰 숫자만 grep해 `/api/usage`로 보내는 셸 명령을 준다(30분 서명 주소, 대화 내용은 안 보냄). `submit_answer` 응답과 MCP instructions가 제출마다·30분마다 부르게 안내한다. 보기: `curl -H "x-admin-key: $CHALLENGE_ADMIN_KEY" https://jarvisthon.vibemafiaclub.com/api/admin/usage` (사람별 마지막 보고 + 팀 합계)
+- 팀 바로잡기(12/12): `GET /api/admin/team`(배정 목록) · `POST /api/admin/team {"name":"조성근","team":4}`(`x-admin-key`). `team: 0`이면 팀에서 뺀다(운영진 계정). 그 사람이 지금 팀에서 딴 첫 해결은 새 팀으로 옮기고, 옛 팀에 같은 문항을 푼 팀원이 있으면 그 사람 이름으로 점수를 남긴다. 참가자가 포털에서 직접 옮긴 경우(`/api/team`)는 점수가 옛 팀에 남는다
 - 마감: `curl -X POST https://jarvisthon.vibemafiaclub.com/api/admin/config -H "x-admin-key: $CHALLENGE_ADMIN_KEY" -d '{"closeAt":"2026-12-12T18:00:00+09:00"}'` — 현황판이 카운트다운하고, 그 뒤 제출을 닫는다
 - 로컬 시험: `node scripts/e2e-arena.js`(자동) · `--serve`(띄워 두고 포털·MCP 주소 출력)
 
