@@ -146,6 +146,7 @@ function render() {
     <p class="mute">아래 글을 그대로 복사해 쓰던 에이전트(Claude Code·Codex 등)에 붙여 넣으세요. 링크에는 내 로그인 토큰이 들어 있어요 — 남에게 주지 마세요. 연결한 뒤 에이전트에게 "자비스톤 문제 목록 보여 줘"라고 해 보세요.</p>
     <div class="row-copy"><pre id="c1">${esc(ask)}</pre><button class="copy" onclick="copyFrom(this,'c1')">복사</button></div>
   </details></div>`;
+  if (data.locked) { h += `<div class="msg">문제는 ${new Date(data.openAt).toLocaleString("ko-KR",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})}에 공개돼요. 지금은 위의 MCP 연결까지만 해 두세요.</div>`; app.innerHTML = h; return; }
   const list = data.problems.filter((p) => tab === "all" || (tab === "open" ? p.status === "open" : tab === "mine" ? p.mine : p.status === "solved"));
   const cnt = (f) => data.problems.filter(f).length;
   h += `<div class="tabs">${[["open",`남은 문제 ${cnt((p) => p.status === "open")}`],["mine",`내가 푸는 중 ${cnt((p) => p.mine)}`],["solved",`해결 ${cnt((p) => p.status === "solved")}`],["all",`전체 ${data.problems.length}`]].map(([k,l]) => `<button class="${tab===k?"on":""}" onclick="setTab('${k}')">${l}</button>`).join("")}</div>`;

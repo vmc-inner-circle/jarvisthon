@@ -87,6 +87,10 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
   }
   const closeAt = () => state.config.closeAt || process.env.ARENA_CLOSE_AT || null;
   const isClosed = () => !!closeAt() && Date.now() >= Date.parse(closeAt());
+  // 문항 공개 시각 — 그 전에는 목록·지문·입력·제출을 막는다(12/12 최수민 "행사 시간이 될 때까지 공개되지 않게"). 관리자 config openAt으로 바꾼다
+  const openAt = () => state.config.openAt || process.env.ARENA_OPEN_AT || "2026-12-12T14:30:00+09:00";
+  const isOpen = () => Date.now() >= Date.parse(openAt());
+  const openLabel = () => new Date(openAt()).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
   const pointsOf = (q) => POINTS[q.difficulty] ?? 1;
   const teamOf = (uid) => state.teams[uid]?.team ?? null;
   const k = (team, id) => `${team}:${id}`;
@@ -278,6 +282,8 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
   async function callTool(user, token, name, args = {}) {
     const team = teamOf(user.uid);
     const needTeam = () => text(`아직 팀이 없어요. 포털에서 팔찌 색(팀)을 먼저 골라 주세요: ${baseUrl}/portal`, true);
+    if (!isOpen() && name !== "stop_solving" && name !== "release_problem")
+      return text(`MCP 연결은 잘 됐어요. 문제는 ${openLabel()}에 공개돼요 — 그때 list_problems를 다시 불러 주세요.${team ? "" : ` 그 전에 포털에서 팔찌 색(팀)을 골라 두세요: ${baseUrl}/portal`}`);
     if (name === "list_problems") {
       if (!team) return needTeam();
       const list = problemsFor(team, user.uid).filter((p) => !args.only_open || p.status !== "solved");
@@ -401,6 +407,7 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
       if (!adminKey || req.headers["x-admin-key"] !== adminKey) return json(res, 401, { error: "관리자 키" }), true;
       const b = await readJson(req).catch(() => ({}));
       if ("closeAt" in b) state.config.closeAt = b.closeAt || null;
+      if ("openAt" in b) state.config.openAt = b.openAt || null;
       save();
       return json(res, 200, { config: state.config }), true;
     }
@@ -439,6 +446,7 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
 
     const am = p.match(/^\/api\/assets\/([^/]+)$/);
     if (am && (req.method === "GET" || req.method === "HEAD")) {
+      if (!isOpen()) return json(res, 403, { error: `문제는 ${openLabel()}에 공개돼요` }), true;
       const sig = verifyToken(secret, url.searchParams.get("d") ?? "");
       if (!sig || sig.uid !== "asset" || sig.f !== am[1]) return json(res, 403, { error: "받기 주소가 만료됐거나 틀렸어요 — get_assets를 다시 불러 주세요" }), true;
       const q = practice.index.find((x) => x.folder === am[1]);
@@ -459,6 +467,7 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
     // 옛 경로 — 12/11 get_problem이 준 curl|tar 명령(참가자 토큰). 이미 나간 명령이 계속 돌게 남긴다
     const bm = p.match(/^\/api\/bundle\/([^/]+)$/);
     if (bm && req.method === "GET") {
+      if (!isOpen()) return json(res, 403, { error: `문제는 ${openLabel()}에 공개돼요` }), true;
       if (!auth(req, url)) return json(res, 401, { error: "토큰" }), true;
       const q = practice.index.find((x) => x.folder === bm[1]);
       if (!q) return json(res, 404, { error: "없는 문항" }), true;
@@ -476,7 +485,7 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
 
     if (p === "/api/me" && req.method === "GET") {
       const team = teamOf(user.uid);
-      return json(res, 200, { name: user.name, team, teamInfo: team ? TEAMS[team - 1] : null, score: team ? teamScore(team) : null, mcpUrl: mcpUrl(token), mcp: state.mcp[user.uid] ?? null, closeAt: closeAt(), closed: isClosed() }), true;
+      return json(res, 200, { name: user.name, team, teamInfo: team ? TEAMS[team - 1] : null, score: team ? teamScore(team) : null, mcpUrl: mcpUrl(token), mcp: state.mcp[user.uid] ?? null, closeAt: closeAt(), closed: isClosed(), openAt: openAt(), open: isOpen() }), true;
     }
     if (p === "/api/team" && req.method === "POST") {
       const { team } = await readJson(req).catch(() => ({}));
@@ -490,12 +499,14 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
     if (p === "/api/problems" && req.method === "GET") {
       const team = teamOf(user.uid);
       if (!team) return json(res, 409, { error: "팀을 먼저 골라 주세요" }), true;
+      if (!isOpen()) return json(res, 200, { problems: [], locked: true, openAt: openAt(), score: teamScore(team), members: Object.values(state.teams).filter((t) => t.team === team).map((t) => t.name) }), true;
       return json(res, 200, { problems: problemsFor(team, user.uid), score: teamScore(team), members: Object.values(state.teams).filter((t) => t.team === team).map((t) => t.name) }), true;
     }
     const dm = p.match(/^\/api\/problem\/([^/]+)$/);
     if (dm && req.method === "GET") {
       const team = teamOf(user.uid);
       if (!team) return json(res, 409, { error: "팀을 먼저 골라 주세요" }), true;
+      if (!isOpen()) return json(res, 403, { error: `문제는 ${openLabel()}에 공개돼요` }), true;
       const q = practice.byId.get(dm[1].toLowerCase());
       if (!q) return json(res, 404, { error: "없는 문항" }), true;
       return json(res, 200, problemDetail(team, user.uid, q)), true;

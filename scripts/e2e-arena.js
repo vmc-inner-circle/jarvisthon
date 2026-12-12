@@ -31,12 +31,26 @@ if (process.argv.includes("--serve")) {
   const call = async (p, tok, body) => { const r = await fetch(base + p, { method: body ? "POST" : "GET", headers: { authorization: `Bearer ${tok}`, "content-type": "application/json" }, body: body && JSON.stringify(body) }); return { status: r.status, j: await r.json().catch(() => null) }; };
   const mcp = async (tok, method, params, id = 1) => (await call(`/mcp?t=${tok}`, "", { jsonrpc: "2.0", id, method, params })).j;
 
+  const setCfg = (b) => fetch(base + "/api/admin/config", { method: "POST", headers: { "x-admin-key": "adm" }, body: JSON.stringify(b) });
+  await setCfg({ openAt: "2000-01-01T00:00:00Z" });
   ok((await call("/api/me", "bad")).status === 401, "잘못된 토큰 401");
   ok((await call("/api/me", A)).j.team === null, "처음엔 팀 없음");
   ok((await call("/api/me", A)).j.mcp === null, "MCP 연결 전엔 '연결됨' 없음");
   const noTeam = await mcp(A, "tools/call", { name: "list_problems", arguments: {} });
   ok(noTeam.result.isError && /팀/.test(noTeam.result.content[0].text), "팀 없으면 MCP가 포털로 안내");
   await call("/api/team", A, { team: 3 }); await call("/api/team", B, { team: 3 });
+  await setCfg({ openAt: new Date(Date.now() + 3600000).toISOString() });
+  const lk = await mcp(A, "tools/call", { name: "list_problems", arguments: {} });
+  ok(!lk.result.isError && /공개돼요/.test(lk.result.content[0].text) && !/p01/.test(lk.result.content[0].text), "공개 전 list_problems는 공개 시각만 안내");
+  const lg = await mcp(A, "tools/call", { name: "get_problem", arguments: { id: "p01" } });
+  ok(/공개돼요/.test(lg.result.content[0].text) && !/지문/.test(lg.result.content[0].text), "공개 전 get_problem 지문 없음");
+  const la = await mcp(A, "tools/call", { name: "get_assets", arguments: { id: "p01" } });
+  ok(!/curl/.test(la.result.content[0].text), "공개 전 get_assets 명령 없음");
+  const lp = (await call("/api/problems", A)).j;
+  ok(lp.locked === true && lp.problems.length === 0, "공개 전 포털 문제 목록 비어 있음");
+  ok((await call("/api/problem/p01", A)).status === 403, "공개 전 포털 지문 403");
+  ok((await call("/api/me", A)).j.open === false, "공개 전 /api/me open=false");
+  await setCfg({ openAt: "2000-01-01T00:00:00Z" });
   const init = await mcp(A, "initialize", { protocolVersion: "2025-06-18", capabilities: {}, clientInfo: { name: "t", version: "0" } });
   ok(init.result?.serverInfo?.name === "jarvisthon", "initialize");
   ok((await call("/api/me", A)).j.mcp?.client === "t", "MCP 연결 뒤 포털에 '연결됨 · 클라이언트 이름'");
@@ -111,7 +125,7 @@ if (process.argv.includes("--serve")) {
   const saved = JSON.parse(fs.readFileSync(path.join(tmp, "arena.json"), "utf8"));
   ok(Object.keys(saved.personal).filter((key) => key.endsWith(":p01")).length === 2, "arena.json에 개인 기록 2건");
   const oldFile = path.join(tmp, "old-arena.json");
-  fs.writeFileSync(oldFile, JSON.stringify({ teams: { "u-z": { team: 7, name: "옛사람" } }, solved: { "7:p02": { uid: "u-z", name: "옛사람", at: "2026-12-11T12:00:00Z", points: 1, difficulty: "왕초보" } } }));
+  fs.writeFileSync(oldFile, JSON.stringify({ teams: { "u-z": { team: 7, name: "옛사람" } }, solved: { "7:p02": { uid: "u-z", name: "옛사람", at: "2026-12-11T12:00:00Z", points: 1, difficulty: "왕초보" } }, config: { openAt: "2000-01-01T00:00:00Z" } }));
   const oldArena = createArena({ practice, stateFile: oldFile, logFile: path.join(tmp, "x.jsonl"), secret: SECRET, adminKey: "adm", baseUrl: base, log: () => {} });
   const oldSrv = http.createServer(async (req, res) => { if (!(await oldArena(req, res))) res.writeHead(404).end(); });
   await new Promise((r) => oldSrv.listen(PORT + 1, r));
