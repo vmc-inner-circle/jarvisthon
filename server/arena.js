@@ -13,11 +13,12 @@ import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-// 팔찌 12색(context-hub sessions/261212_session8/wristband/build.py T4와 같은 순서)
+// 팔찌 12색(context-hub sessions/261212_session8/wristband/build.py T4와 같은 순서). 12/12 행사는 10팀(teams.md)이라 11·12(라임·갈색)는 포털에 띄우지 않는다
+const TEAM_COUNT = Number(process.env.ARENA_TEAM_COUNT || 10);
 export const TEAMS = [
   ["빨강", "#FF4545"], ["노랑", "#FFE84A"], ["초록", "#2FD35F"], ["하늘", "#5CC8FF"], ["파랑", "#3D6BFF"], ["보라", "#A070FF"],
   ["분홍", "#FF6FBF"], ["흰색", "#F4F4F4"], ["민트", "#3DE8C8"], ["빨강주황", "#FF6A2B"], ["라임", "#C8F03C"], ["갈색", "#C8905A"],
-].map(([name, color], i) => ({ no: i + 1, name, color }));
+].map(([name, color], i) => ({ no: i + 1, name, color })).slice(0, TEAM_COUNT);
 // 배점 — REQUIREMENTS §7 12/10 숫자 안(조명근). 확정되면 ARENA_POINTS(JSON)로 바꾼다
 const POINTS = { 왕초보: 1, 초급: 3, 중급: 5, 고급: 7, 초고급: 10, ...JSON.parse(process.env.ARENA_POINTS || "{}") };
 const ORDER = ["왕초보", "초급", "중급", "고급", "초고급"];
@@ -489,7 +490,7 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
     }
     if (p === "/api/team" && req.method === "POST") {
       const { team } = await readJson(req).catch(() => ({}));
-      if (!TEAMS.some((t) => t.no === Number(team))) return json(res, 400, { error: "1~12 중 하나" }), true;
+      if (!TEAMS.some((t) => t.no === Number(team))) return json(res, 400, { error: `1~${TEAMS.length} 중 하나` }), true;
       const prev = teamOf(user.uid);
       if (prev && prev !== Number(team)) for (const key of Object.keys(state.solving)) if (key.startsWith(`${prev}:`) && state.solving[key][user.uid]) delete state.solving[key][user.uid];
       state.teams[user.uid] = { team: Number(team), name: user.name, at: new Date().toISOString() };
