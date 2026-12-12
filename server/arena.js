@@ -259,12 +259,24 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
       .map(([key, s]) => ({ id: key.split(":")[1], title: practice.byId.get(key.split(":")[1])?.title ?? "", name: s.name, at: s.at }))
       .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
   }
+  // 팀 에이스 — 팀 해결(먼저 풀어 팀 점수로 들어간 것)을 가장 많이 딴 사람. 같으면 그 수에 먼저 닿은 사람 — /stage의 'Carry' 표시용(12/12 최수민)
+  function aceOf(team) {
+    const by = new Map();
+    for (const [key, s] of Object.entries(state.solved)) {
+      if (!key.startsWith(`${team}:`)) continue;
+      const a = by.get(s.uid) ?? { name: s.name, solved: 0, last: 0 };
+      a.solved += 1; a.last = Math.max(a.last, Date.parse(s.at)); a.name = s.name;
+      by.set(s.uid, a);
+    }
+    const best = [...by.values()].sort((a, b) => b.solved - a.solved || a.last - b.last)[0];
+    return best ? { name: best.name, solved: best.solved } : null;
+  }
   function board() {
     const solvedIds = new Set(Object.keys(state.solved).map((key) => key.split(":")[1]));
     const members = {};
     for (const t of Object.values(state.teams)) (members[t.team] ??= []).push(t.name);
     const teams = TEAMS.filter((t) => members[t.no]?.length || Object.keys(state.solved).some((key) => key.startsWith(`${t.no}:`)))
-      .map((t) => ({ ...t, members: members[t.no] ?? [], ...teamScore(t.no), ultra: ultraOf(t.no) }))
+      .map((t) => ({ ...t, members: members[t.no] ?? [], ...teamScore(t.no), ultra: ultraOf(t.no), ace: aceOf(t.no) }))
       .sort((a, b) => b.points - a.points || b.solved - a.solved || a.no - b.no);
     const total = practice.index.length;
     const byDiff = ORDER.map((d) => ({ difficulty: d, points: POINTS[d], total: practice.index.filter((q) => q.difficulty === d).length, solvedByAny: practice.index.filter((q) => q.difficulty === d && solvedIds.has(q.id)).length }));
