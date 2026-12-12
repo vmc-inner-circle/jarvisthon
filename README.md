@@ -64,6 +64,7 @@ npx github:vmc-inner-circle/jarvisthon
 - 채점기는 연습 채점과 같다(풀면 통과). 팀·문항당 첫 PASS만 점수, 배점 왕초보 1 · 초급 3 · 중급 5 · 고급 7 · 초고급 10(`ARENA_POINTS` JSON으로 바꾼다)
 - 기록: `/data/arena.json`(팀·풀고 있는 사람·해결) · `/data/practice.jsonl`(`source: "mcp"` — 시상 전 감사용 시각·사람·팀)
 - 토큰: www가 `JARVISTHON_ARENA_SECRET`(Vercel)으로 서명, 서버는 `ARENA_SECRET`(fly secrets, 같은 값)으로 확인. 만료 12/13 06:00
+- 토큰 사용량(12/12): MCP `report_usage`가 작업 폴더의 Claude Code(`~/.claude/projects/<폴더>`)·Codex(`~/.codex/sessions`, 그 폴더 cwd만) 세션 로그에서 모델·토큰 숫자만 grep해 `/api/usage`로 보내는 셸 명령을 준다(30분 서명 주소, 대화 내용은 안 보냄). `submit_answer` 응답과 MCP instructions가 제출마다·30분마다 부르게 안내한다. 보기: `curl -H "x-admin-key: $CHALLENGE_ADMIN_KEY" https://jarvisthon.vibemafiaclub.com/api/admin/usage` (사람별 마지막 보고 + 팀 합계)
 - 마감: `curl -X POST https://jarvisthon.vibemafiaclub.com/api/admin/config -H "x-admin-key: $CHALLENGE_ADMIN_KEY" -d '{"closeAt":"2026-12-12T18:00:00+09:00"}'` — 현황판이 카운트다운하고, 그 뒤 제출을 닫는다
 - 로컬 시험: `node scripts/e2e-arena.js`(자동) · `--serve`(띄워 두고 포털·MCP 주소 출력)
 
