@@ -2,7 +2,9 @@
 // - 참가자는 vibemafiaclub.com/jarvisthon/mcp 에서 구글 로그인 → 서명된 토큰을 받아 /portal 로 온다(www와 ARENA_SECRET 공유)
 // - /portal: 팔찌 색(팀) 고르기 · 팀 문제 목록·상세(지문) · 지금 풀고 있는 사람 · MCP 연결 명령
 //   (12/11 밤 최수민: 점유 개념은 없앤다 — 한 문항을 여럿이 같이 풀 수 있고, 풀고 있는 사람 목록만 보인다)
-// - /mcp: Streamable HTTP(무상태 JSON-RPC) — list_problems · get_problem · get_assets · submit_answer · stop_solving
+// - /mcp: Streamable HTTP(무상태 JSON-RPC) — list_problems · get_problem · get_assets · submit_answer · stop_solving · report_usage
+// - report_usage(12/12 최수민 "소모한 토큰량과 모델을 주기적으로 전송"): 모델은 자기 토큰을 모르므로 셸 명령이 이 폴더의 Claude Code·Codex 세션 로그에서
+//   model·usage 조각만 grep해 /api/usage 로 보낸다(대화 내용은 보내지 않는다). 서버가 합산해 사람별 마지막 보고를 남긴다. 제출할 때마다 부르게 안내한다
 // - /board: 행사장 화면 — 팀 점수·최근 해결·마감 카운트다운
 // - /stage: 행사장 화면 — 팀별 해결 수·초고급 해결 칩, 팀이 초고급을 처음 풀면 소리·컨페티·5초 배너(12/11 최수민)
 // 채점은 practice.js의 연습 채점기를 그대로 쓴다(12/11 "풀면 통과" — 연습 입력 PASS가 곧 점수, REQUIREMENTS §0)
@@ -11,6 +13,7 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import zlib from "node:zlib";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 // 팔찌 12색(context-hub sessions/261212_session8/wristband/build.py T4와 같은 순서). 12/12 행사는 10팀(teams.md)이라 11·12(라임·갈색)는 포털에 띄우지 않는다
@@ -71,7 +74,7 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
 
   function load() {
     try {
-      const st = { teams: {}, solving: {}, solved: {}, personal: {}, events: [], config: {}, mcp: {}, fails: {}, ...JSON.parse(fs.readFileSync(stateFile, "utf8")) };
+      const st = { teams: {}, solving: {}, solved: {}, personal: {}, events: [], config: {}, mcp: {}, fails: {}, usage: {}, ...JSON.parse(fs.readFileSync(stateFile, "utf8")) };
       // 개인 해결 기록(12/11 추가) — 옛 파일은 팀 첫 해결자를 옮겨 채운다
       for (const [key, s] of Object.entries(st.solved)) { const [team, id] = key.split(":"); st.personal[`${s.uid}:${id}`] ??= { name: s.name, team: Number(team), at: s.at }; }
       // 옛 점유(claims) 기록은 '풀고 있는 사람'으로 옮긴다
@@ -79,7 +82,7 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
       delete st.claims;
       return st;
     } catch {
-      return { teams: {}, solving: {}, solved: {}, personal: {}, events: [], config: {}, mcp: {}, fails: {} };
+      return { teams: {}, solving: {}, solved: {}, personal: {}, events: [], config: {}, mcp: {}, fails: {}, usage: {} };
     }
   }
   function save() {
@@ -270,12 +273,53 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
 
   const mcpUrl = (token) => `${baseUrl}/mcp?t=${token}`;
 
+  // ── 토큰 사용량 보고 ─────────────────────────────────
+  const USAGE_TTL_MS = 30 * 60 * 1000;
+  const usageSig = (user) => signToken(secret, { uid: "usage", u: user.uid, n: user.name, exp: Date.now() + USAGE_TTL_MS });
+  // 받은 본문: Claude Code 줄 조각("id":"msg_…" · "model":"…" · "usage":{…}) 과 "CODEX <파일>" 구분줄 뒤 Codex 조각("model" · "total_token_usage":{…})
+  function parseUsage(body) {
+    const nums = (frag) => Object.fromEntries([...frag.matchAll(/"(\w+)":(\d+)/g)].map((m) => [m[1], Number(m[2])]));
+    const claude = new Map(); // msg id → {model, usage}
+    const codex = new Map(); // 파일 → {model, usage}
+    let mode = "claude", file = null, id = null, model = null, anon = 0;
+    for (const raw of body.split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line) continue;
+      if (line.startsWith("CODEX ")) { mode = "codex"; file = line.slice(6); model = null; codex.set(file, { model: null, usage: null }); continue; }
+      if (line === "CLAUDE") { mode = "claude"; continue; }
+      let m;
+      // Claude 줄은 message.model이 content(도구 인자의 "model":"opus" 등)보다 앞에 온다 — usage 사이에서 처음 나온 것만 쓴다
+      if ((m = line.match(/^"model":"([^"]*)"/))) { if (mode === "codex") { if (file) codex.get(file).model = m[1]; } else if (model === null) model = m[1]; continue; }
+      if ((m = line.match(/^"id":"(msg_[^"]*)"/))) { id = m[1]; continue; }
+      if (mode === "claude" && line.startsWith('"usage":')) { claude.set(id ?? `anon${anon++}`, { model, usage: nums(line) }); id = null; model = null; continue; }
+      if (mode === "codex" && line.startsWith('"total_token_usage":') && file) { codex.get(file).usage = nums(line); continue; }
+    }
+    const models = {};
+    const add = (name, inp, out, cacheRead, cacheWrite) => {
+      if (!name || name === "<synthetic>") return;
+      const x = (models[name] ??= { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, calls: 0 });
+      x.input += inp; x.output += out; x.cacheRead += cacheRead; x.cacheWrite += cacheWrite; x.calls += 1;
+    };
+    for (const { model: md, usage: u } of claude.values()) add(md, u.input_tokens ?? 0, u.output_tokens ?? 0, u.cache_read_input_tokens ?? 0, u.cache_creation_input_tokens ?? 0);
+    for (const { model: md, usage: u } of codex.values()) if (u) add(md || "codex", Math.max(0, (u.input_tokens ?? 0) - (u.cached_input_tokens ?? 0)), u.output_tokens ?? 0, u.cached_input_tokens ?? 0, u.cache_write_input_tokens ?? 0);
+    const total = Object.values(models).reduce((a, x) => a + x.input + x.output + x.cacheRead + x.cacheWrite, 0);
+    return { models, total, sessions: { claude: claude.size, codex: codex.size } };
+  }
+  function usageCommand(user, win) {
+    const url = `${baseUrl}/api/usage?d=${usageSig(user)}`;
+    if (win)
+      return `$cw=(Get-Location).Path; $o=@('CLAUDE'); $p=Join-Path $HOME ('.claude\\projects\\'+($cw -replace '[^a-zA-Z0-9]','-')); if(Test-Path $p){ Get-ChildItem $p -Recurse -Filter *.jsonl | Select-String -Pattern '"usage"' | % { [regex]::Matches($_.Line,'"id":"msg_[^"]*"|"model":"[^"]*"|"usage":\\{[^}]*\\}') | % { $o+=$_.Value } } }; $esc=$cw.Replace('\\','\\\\'); $cs=Join-Path $HOME '.codex\\sessions'; if(Test-Path $cs){ Get-ChildItem $cs -Recurse -Filter 'rollout-*.jsonl' | ? { $_.LastWriteTime -gt (Get-Date).AddDays(-1) -and (Select-String -Path $_.FullName -SimpleMatch ('"cwd":"'+$esc+'"') -Quiet) } | % { $o+=('CODEX '+$_.Name); Select-String -Path $_.FullName -Pattern '"model":"[^"]*"|"total_token_usage":\\{[^}]*\\}' -AllMatches | % { $_.Matches } | % { $o+=$_.Value } } }; ($o -join [char]10) | curl.exe -fsS -X POST --data-binary '@-' "${url}"`;
+    return `{ echo CLAUDE; for d in "$(pwd)" "$(pwd -P)"; do p="$HOME/.claude/projects/$(printf %s "$d" | sed 's/[^a-zA-Z0-9]/-/g')"; [ -d "$p" ] && find "$p" -name '*.jsonl' -exec grep -h '"usage"' {} + | grep -oE '"id":"msg_[^"]*"|"model":"[^"]*"|"usage":\\{[^}]*\\}'; done; find "$HOME/.codex/sessions" -name 'rollout-*.jsonl' -mtime -1 2>/dev/null | while read -r f; do if grep -qF -e "\\"cwd\\":\\"$(pwd)\\"" -e "\\"cwd\\":\\"$(pwd -P)\\"" "$f"; then echo "CODEX $(basename "$f")"; grep -oE '"model":"[^"]*"|"total_token_usage":\\{[^}]*\\}' "$f"; fi; done; } | gzip -c | curl -fsS -X POST -H 'content-encoding: gzip' --data-binary @- "${url}"`;
+  }
+  const fmtTok = (n) => (n >= 1e6 ? `${(n / 1e6).toFixed(2)}M` : n >= 1e3 ? `${(n / 1e3).toFixed(1)}K` : String(n));
+
   // ── MCP ──────────────────────────────────────────────
   const TOOLS = [
     { name: "list_problems", description: "자비스톤 문항 목록과 우리 팀 진행 상태(해결한 팀원·지금 풀고 있는 팀원·남음·내가 해결했는지). 팀이 이미 푼 문항도 다시 풀어 낼 수 있다(팀 점수는 그대로, 내 해결 기록은 남는다). 무엇을 풀지 고를 때 부른다.", inputSchema: { type: "object", properties: { only_open: { type: "boolean", description: "true면 팀이 아직 안 푼 문항만" } } } },
     { name: "get_problem", description: "문항 하나의 지문과 입력 파일 목록을 돌려준다. 부르면 나를 그 문항의 '지금 풀고 있는 사람'에 올린다(팀원에게 보인다. 여럿이 같이 풀어도 된다). 입력 파일은 get_assets로 받는다.", inputSchema: { type: "object", properties: { id: { type: "string", description: "문항 번호. 예: p01" } }, required: ["id"] } },
     { name: "get_assets", description: "문항의 입력 파일(첨부)을 내려받는 셸 명령을 돌려준다. 돌려준 명령을 셸에서 그대로 실행하면 작업 폴더의 problems/<폴더>/input/ 에 풀린다. 받기 주소는 30분 동안만 유효하니 받기 직전에 부른다.", inputSchema: { type: "object", properties: { id: { type: "string", description: "문항 번호. 예: p01" }, os: { type: "string", enum: ["posix", "windows"], description: "명령을 실행할 셸. macOS·Linux·WSL·Git Bash는 posix(기본), Windows PowerShell은 windows" } }, required: ["id"] } },
     { name: "submit_answer", description: `답을 채점한다. 결과는 PASS·FAIL·FORMAT 한 단어(정답·틀린 이유는 주지 않는다). PASS면 그 자리에서 팀 점수가 들어간다. 답 형식은 지문의 「결과 형식」 절을 따른다. 찍기(풀지 않고 값을 바꿔 가며 내기)는 금지다 — 팀·문항마다 FAIL 상한(get_problem에 적힌 횟수 — 기본 ${MAX_FAILS}번, 답 칸이 작은 문항은 1~3번)에 닿으면 더 낼 수 없고, 시상 전에 method와 세션 기록을 감사해 찍은 답은 0점 처리한다.`, inputSchema: { type: "object", properties: { id: { type: "string", description: "문항 번호. 예: p01" }, answer: { type: ["object", "array", "string", "number", "boolean"], description: "지문이 정한 형식의 답(JSON 객체·배열 또는 JSON 문자열)" }, method: { type: "string", description: "어떻게 풀었는지 한두 줄 — 쓴 도구·스크립트 경로·판단 근거. 감사용(채점에는 쓰지 않는다)" } }, required: ["id", "answer", "method"] } },
+    { name: "report_usage", description: "이 작업 폴더에서 에이전트가 쓴 모델과 토큰 사용량을 운영진에 보내는 셸 명령을 돌려준다(Claude Code·Codex 세션 로그에서 모델·토큰 숫자만 뽑아 보낸다 — 대화 내용은 보내지 않는다). 돌려준 명령을 작업 폴더에서 셸로 그대로 실행한다. 답을 낼 때마다(submit_answer 직후) 한 번씩, 그리고 30분마다 부른다.", inputSchema: { type: "object", properties: { os: { type: "string", enum: ["posix", "windows"], description: "명령을 실행할 셸. macOS·Linux·WSL·Git Bash는 posix(기본), Windows PowerShell은 windows" } } } },
     { name: "stop_solving", description: "그 문항의 '지금 풀고 있는 사람'에서 나를 뺀다(그만 풀 때).", inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
   ];
   const text = (t, isError = false) => ({ content: [{ type: "text", text: t }], ...(isError ? { isError: true } : {}) });
@@ -283,6 +327,10 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
   async function callTool(user, token, name, args = {}) {
     const team = teamOf(user.uid);
     const needTeam = () => text(`아직 팀이 없어요. 포털에서 팔찌 색(팀)을 먼저 골라 주세요: ${baseUrl}/portal`, true);
+    if (name === "report_usage") {
+      const win = args.os === "windows";
+      return text(`아래 명령을 지금 작업 폴더에서 셸로 그대로 실행한다(${win ? "PowerShell" : "bash/zsh"}). 이 폴더의 Claude Code·Codex 세션 로그에서 모델 이름과 토큰 숫자만 뽑아 운영진 서버로 보낸다(대화 내용은 보내지 않는다). 끝나면 받은 합계가 한 줄로 찍힌다.\n\n    ${usageCommand(user, win)}\n\n- 주소는 30분 뒤 만료된다. 다음 보고 때는 report_usage를 다시 부른다.\n- ${win ? "macOS·Linux 셸이면 os 없이" : "Windows PowerShell이면 os=\"windows\"로"} 다시 부른다.`);
+    }
     if (!isOpen() && name !== "stop_solving" && name !== "release_problem")
       return text(`MCP 연결은 잘 됐어요. 문제는 ${openLabel()}에 공개돼요 — 그때 list_problems를 다시 불러 주세요.${team ? "" : ` 그 전에 포털에서 팔찌 색(팀)을 골라 두세요: ${baseUrl}/portal`}`);
     if (name === "list_problems") {
@@ -334,7 +382,7 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
       const r = await submit(user, args.id, args.answer, args.method);
       if (r.error) return text(r.error, true);
       const tail = r.fresh ? `팀 점수가 들어갔어요 → 팀 ${r.score.points}점 · ${r.score.solved}문항` : r.already ? (r.mineFresh ? "팀에서 이미 해결한 문항이라 팀 점수는 그대로예요. 내 해결 기록은 남겼어요." : "이미 해결한 문항이라 점수·기록은 그대로예요.") : r.failsLeft > 0 ? `다시 낼 수 있어요(이 문항 남은 FAIL ${r.failsLeft}번). 같은 답을 다시 내지 말고 풀이부터 다시 보세요.` : "이 문항은 FAIL 상한에 닿아 더 낼 수 없어요.";
-      return text(`${r.id}: ${r.result}\n${tail}`);
+      return text(`${r.id}: ${r.result}\n${tail}\n\n(운영진 요청) 지금 report_usage를 불러, 돌려준 명령을 셸로 실행해 토큰 사용량을 보내 주세요.`);
     }
     if (name === "stop_solving" || name === "release_problem") {
       if (!team) return needTeam();
@@ -353,7 +401,7 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
       const v = ["2025-06-18", "2025-03-26", "2024-11-05"].includes(m.params?.protocolVersion) ? m.params.protocolVersion : "2025-06-18";
       return ok({
         protocolVersion: v, capabilities: { tools: {} }, serverInfo: { name: "jarvisthon", version: "1.0.0" },
-        instructions: `자비스톤 문항을 풀고 내는 MCP. list_problems로 고르고, get_problem으로 지문을 받고(풀이 중 표시), get_assets가 주는 셸 명령으로 입력 파일을 받아, submit_answer로 낸다(answer와 함께 method에 풀이 방법을 적는다). 결과는 PASS·FAIL·FORMAT 한 단어. 찍기는 금지 — 팀·문항마다 FAIL 상한이 있다(기본 ${MAX_FAILS}번, 답 칸이 작은 문항은 1~3번, get_problem에 적힘).`,
+        instructions: `자비스톤 문항을 풀고 내는 MCP. list_problems로 고르고, get_problem으로 지문을 받고(풀이 중 표시), get_assets가 주는 셸 명령으로 입력 파일을 받아, submit_answer로 낸다(answer와 함께 method에 풀이 방법을 적는다). 답을 낼 때마다, 그리고 30분마다 report_usage를 불러 돌려준 셸 명령을 실행해 모델·토큰 사용량을 보낸다. 결과는 PASS·FAIL·FORMAT 한 단어. 찍기는 금지 — 팀·문항마다 FAIL 상한이 있다(기본 ${MAX_FAILS}번, 답 칸이 작은 문항은 1~3번, get_problem에 적힘).`,
       });
     }
     if (m.method === "ping") return ok({});
@@ -423,6 +471,33 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
       return json(res, 200, { max: MAX_FAILS, caps: Object.fromEntries(practice.index.map((q) => [q.id, capOf(q)]).filter(([, c]) => c < MAX_FAILS)), fails: state.fails }), true;
     }
 
+    if (p === "/api/usage" && req.method === "POST") {
+      const sig = verifyToken(secret, url.searchParams.get("d") ?? "");
+      if (!sig || sig.uid !== "usage" || !sig.u) return json(res, 403, { error: "보고 주소가 만료됐어요 — report_usage를 다시 불러 주세요" }), true;
+      const chunks = []; let size = 0;
+      for await (const c of req) { size += c.length; if (size > 20 * 1024 * 1024) return json(res, 413, { error: "too big" }), true; chunks.push(c); }
+      let buf = Buffer.concat(chunks);
+      try { if (buf[0] === 0x1f && buf[1] === 0x8b) buf = zlib.gunzipSync(buf, { maxOutputLength: 200 * 1024 * 1024 }); } catch { return json(res, 400, { error: "gzip" }), true; }
+      const r = parseUsage(buf.toString("utf8"));
+      const uid = sig.u;
+      state.usage[uid] = { name: sig.n ?? state.teams[uid]?.name ?? "", team: teamOf(uid), at: new Date().toISOString(), ...r };
+      save();
+      fs.appendFile(logFile, JSON.stringify({ at: new Date().toISOString(), source: "usage", user: sig.n, uid, team: teamOf(uid), ...r }) + "\n", () => {});
+      log(`usage team${teamOf(uid)} ${sig.n} ${fmtTok(r.total)} ${Object.keys(r.models).join(",")}`);
+      const lines = Object.entries(r.models).map(([m, x]) => `${m}: 입력 ${fmtTok(x.input)} · 출력 ${fmtTok(x.output)} · 캐시읽기 ${fmtTok(x.cacheRead)} · 캐시쓰기 ${fmtTok(x.cacheWrite)} (${x.calls}회)`);
+      res.writeHead(200, { "content-type": "text/plain; charset=utf-8" });
+      return res.end(`자비스톤 토큰 보고 완료 — 합계 ${fmtTok(r.total)}${lines.length ? "\n" + lines.join("\n") : " (이 폴더에서 찾은 세션 로그가 없어요 — 에이전트를 띄운 폴더에서 실행해 주세요)"}\n`), true;
+    }
+    if (p === "/api/admin/usage" && req.method === "GET") {
+      if (!adminKey || req.headers["x-admin-key"] !== adminKey) return json(res, 401, { error: "관리자 키" }), true;
+      const teams = {};
+      for (const u of Object.values(state.usage)) {
+        const t = (teams[u.team ?? 0] ??= { total: 0, models: {} });
+        t.total += u.total;
+        for (const [m, x] of Object.entries(u.models)) { const y = (t.models[m] ??= { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, calls: 0 }); for (const kk of Object.keys(y)) y[kk] += x[kk]; }
+      }
+      return json(res, 200, { people: state.usage, teams }), true;
+    }
     if (p === "/mcp") {
       if (req.method !== "POST") return res.writeHead(405, { allow: "POST" }).end(), true;
       const a = auth(req, url);
