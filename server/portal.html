@@ -77,7 +77,7 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<"
 const ORDER = ["왕초보","초급","중급","고급","초고급"];
 const DIFF = { 왕초보:"#8FD18F", 초급:"#5CC8FF", 중급:"#FFB020", 고급:"#FF6A2B", 초고급:"#FF4545" };
 const badge = (d, pts) => `<span class="dg" style="color:${DIFF[d]};border-color:${DIFF[d]}">${d}${pts != null ? ` · ${pts}점` : ""}</span>`;
-let token = null, me = null, teams = [], data = null, tab = "open", openId = null, detail = null;
+let token = null, me = null, teams = [], data = null, tab = "open", openId = null, detail = null, changing = false;
 
 const m = location.hash.match(/t=([^&]+)/);
 if (m) { localStorage.setItem("jt_token", m[1]); history.replaceState(null, "", location.pathname); }
@@ -98,8 +98,15 @@ async function load() {
   if (me.team) data = await api("/api/problems");
   render();
 }
-window.pickTeam = async (no) => { if (me.team && !confirm(`팀 ${no}로 옮길까요? 지금 풀고 있는 문항 표시는 지워져요.`)) return; await api("/api/team", { team: no }); load(); };
-window.changeTeam = () => { me.team = null; data = null; render(); };
+window.pickTeam = async (no) => {
+  if (me.team === no) { changing = false; return render(); }
+  if (me.team && !confirm(`TEAM ${me.team} → TEAM ${no}로 옮길까요?\n\n- 지금까지 푼 문항 점수는 TEAM ${me.team}에 남아요.\n- 지금 풀고 있는 문항 표시는 지워져요.`)) return;
+  const r = await api("/api/team", { team: no });
+  if (r.error) return alert(r.error);
+  changing = false; tab = "open"; closeD(); load();
+};
+window.changeTeam = () => { changing = true; render(); };
+window.cancelChange = () => { changing = false; render(); };
 window.solve = async (ev, id, on) => { ev?.stopPropagation(); await api("/api/solving", { id, on }); await load(); if (openId === id) openD(id); };
 window.openD = async (id) => { openId = id; detail = await api("/api/problem/" + id); renderD(); };
 window.closeD = () => { openId = null; detail = null; renderD(); };
@@ -134,7 +141,11 @@ function render() {
   if (!me) return;
   const t = me.teamInfo;
   document.documentElement.style.setProperty("--team", t ? t.color : "#FFB020");
-  let h = `<header><h1>JARVISTHON</h1>${t && me.team ? `<span class="chip" style="background:${t.color}">TEAM ${t.no} · ${esc(t.name)}</span>` : ""}<span class="who">${esc(me.name)}${me.team ? ` · <a href="#" onclick="changeTeam();return false">팀 바꾸기</a>` : ""}</span></header>`;
+  let h = `<header><h1>JARVISTHON</h1>${t && me.team ? `<span class="chip" style="background:${t.color}">TEAM ${t.no} · ${esc(t.name)}</span>` : ""}<span class="who">${esc(me.name)}</span>${me.team && !changing ? `<button class="act" onclick="changeTeam()">팀 변경하기</button>` : ""}</header>`;
+  if (me.team && changing) {
+    h += `<div class="card"><h2>어느 팀으로 옮길까요?</h2><p class="mute">지금은 TEAM ${t.no} · ${esc(t.name)}이에요. 옮기면 앞으로 푸는 문항 점수가 새 팀에 쌓이고, 지금까지 푼 점수는 TEAM ${t.no}에 남아요.</p><div class="teams">${teams.map((x) => `<button style="background:${x.color}${x.no === me.team ? ";outline:3px solid #fff;outline-offset:2px" : ""}" onclick="pickTeam(${x.no})">TEAM ${x.no}<br><small>${esc(x.name)}${x.no === me.team ? " · 지금 팀" : ""}</small></button>`).join("")}</div><div style="margin-top:12px"><button class="act" onclick="cancelChange()">취소</button></div></div>`;
+    app.innerHTML = h; return;
+  }
   if (!me.team) {
     if (me.open === false) h += `<div class="card"><details open><summary>내 에이전트에 MCP 연결하기 ${me.mcp ? `<span class="conn ok">● 연결됨${me.mcp.client ? ` · ${esc(me.mcp.client)}` : ""}</span>` : `<span class="conn">○ 아직 연결 전</span>`}</summary>
     <p class="mute">아래 글을 그대로 복사해 쓰던 에이전트(Claude Code·Codex 등)에 붙여 넣으세요. 링크에는 내 로그인 토큰이 들어 있어요 — 남에게 주지 마세요. 팀(팔찌)은 현장에서 정해지니 지금은 연결만 해 두세요.</p>
@@ -168,7 +179,7 @@ function render() {
   app.innerHTML = h;
 }
 load();
-setInterval(() => { if (token && me?.team && !document.hidden) load().then(() => openId && openD(openId)).catch(() => {}); }, 5000);
+setInterval(() => { if (token && me?.team && !changing && !document.hidden) load().then(() => openId && openD(openId)).catch(() => {}); }, 5000);
 </script>
 </body>
 </html>
