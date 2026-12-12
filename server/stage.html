@@ -17,6 +17,8 @@
   .top { display:flex; align-items:baseline; gap:2vw }
   h1 { margin:0; font-size:5vh; letter-spacing:.2em; color:var(--amber); font-weight:800 }
   .sub { color:var(--mute); font-size:2.4vh }
+  .link { margin-left:auto; font-size:3vh; font-weight:700; color:#EDEDF2 }
+  .link b { color:var(--amber); font-weight:900 }
   .head, .t { display:grid; grid-template-columns:16vw 10vw 1fr; align-items:center; gap:2vw }
   .head { color:var(--mute); font-size:1.9vh; padding:0 1.4vw }
   .rows { flex:1; display:flex; flex-direction:column; gap:1vh; min-height:0 }
@@ -47,7 +49,7 @@
 </head>
 <body>
 <div class="wrap">
-  <div class="top"><h1>JARVISTHON</h1><span class="sub">초고급 문제 해결 현황</span></div>
+  <div class="top"><h1>JARVISTHON</h1><span class="sub">초고급 문제 해결 현황</span><span class="link">문제목록 확인: <b>vmc.so/jarvis</b></span></div>
   <div class="head"><div>팀</div><div>해결한 문제</div><div>해결한 초고급</div></div>
   <div class="rows" id="rows"></div>
 </div>
