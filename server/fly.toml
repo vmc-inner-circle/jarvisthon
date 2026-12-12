@@ -91,6 +91,7 @@ primary_region = "nrt"
     handlers = ["tls", "http"]
 
 [[vm]]
-  size = "shared-cpu-1x"
+  size = "shared-cpu-4x"
   # 서버형 문항 서버 5개(파이썬 3 · node 2)를 같이 띄운다
-  memory = "1gb"
+  # 12/12 15:00 연속 배포 뒤 1x가 CPU 한도를 다 써 Fly가 CPU를 막았다(steal 92%·전체 무응답) → 4x. performance-1x는 Free 플랜이라 못 씀
+  memory = "2gb"
