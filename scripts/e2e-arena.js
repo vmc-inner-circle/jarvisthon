@@ -158,6 +158,14 @@ if (process.argv.includes("--serve")) {
   await new Promise((r) => setTimeout(r, 1100));
   const r10b = (await mcp(crowd[1], "tools/call", { name: "submit_answer", arguments: { id: "p10", answer: { top_receivable_branch: "홍대점" }, method: how } })).result;
   ok(/p10: FAIL/.test(r10) && r10b.isError && /상한 1번/.test(r10b.content[0].text), "p10은 한 번 틀리면 더 못 낸다");
+  ok(/에 횟수가 초기화/.test(r10b.content[0].text), "막힐 때 다음 초기화 시각을 알린다");
+  // 10분 창이 바뀌면 모든 팀·문항 FAIL 횟수가 비워진다(12/12 최수민) — 시계를 10분 앞으로 돌려 확인
+  const realNow = Date.now;
+  Date.now = () => realNow() + 10 * 60 * 1000;
+  const r10c = (await mcp(crowd[1], "tools/call", { name: "submit_answer", arguments: { id: "p10", answer: { top_receivable_branch: "홍대점" }, method: how } })).result;
+  const attAfter = await (await fetch(base + "/api/admin/attempts", { headers: { "x-admin-key": "adm" } })).json();
+  Date.now = realNow;
+  ok(!r10c.isError && /p10: (FAIL|PASS)/.test(r10c.content[0].text) && !attAfter.fails["5:p01"], "10분이 지나면 상한이 초기화돼 다시 낼 수 있다");
   // 운영진 팀 바로잡기(12/12) — 수민(3팀 p01 첫 해결)을 4팀으로: 3팀 점수는 같이 푼 명근 이름으로 남고, 4팀에 p01이 들어간다
   const adm = (b) => fetch(base + "/api/admin/team", { method: b ? "POST" : "GET", headers: { "x-admin-key": "adm" }, body: b && JSON.stringify(b) }).then(async (r) => ({ status: r.status, j: await r.json() }));
   ok((await fetch(base + "/api/admin/team", { method: "POST", body: "{}" })).status === 401, "팀 바로잡기는 관리자 키 필요");

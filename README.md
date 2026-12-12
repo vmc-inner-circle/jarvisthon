@@ -44,7 +44,7 @@ npx github:vmc-inner-circle/jarvisthon
 | `jarvisthon submit <번호> <답.json>` | 연습 채점 — **PASS · FAIL · FORMAT 한 단어만** 나온다. 정답·틀린 이유는 주지 않는다. **행사 서버에서는 닫혀 있다**(상한 없는 찍기 통로라, 12/11) — 제출은 포털 MCP `submit_answer`로 한다. 시험 서버는 `PRACTICE_SUBMIT=on` |
 
 - 디스코드에 연결된 런타임만 쓸 수 있다. 제출은 1초에 한 번.
-- **풀면 통과**(12/11): 따로 본 채점이 없다 — 풀이 시간 안에 여기서 받은 PASS가 곧 점수다. 사람이 만든 답·인증번호는 시상 전 세션 로그 감사로 0점 처리한다. **찍기도 금지**(12/11 최수민) — `submit_answer`는 풀이 방법(`method`)을 필수로 받아 답 원문과 함께 `/data/practice.jsonl`에 남기고, 팀×문항 FAIL 상한에 닿으면 더 받지 않는다(FORMAT은 세지 않음). 상한은 답 형식으로 정한다(12/12, `arena.js` `failCapOf`) — 선택 하나(`one_of`·지점·이름) 1번 · 숫자 1~2개 3번 · 미끼가 있는 관문(p64·p65) 1번 · 나머지 `ARENA_MAX_FAILS`(기본 20). 답 칸이 작으면 20번 안에 모든 경우를 낼 수 있어서다(p10 지점 6곳 → 4번째, p04 단순 순위 → 2번째에 PASS). 문항 상한은 `get_problem`에 적힌다. 운영진은 `GET·POST /api/admin/attempts`(`x-admin-key`, POST `{team, id}`)로 보고 되돌린다.
+- **풀면 통과**(12/11): 따로 본 채점이 없다 — 풀이 시간 안에 여기서 받은 PASS가 곧 점수다. 사람이 만든 답·인증번호는 시상 전 세션 로그 감사로 0점 처리한다. **찍기도 금지**(12/11 최수민) — `submit_answer`는 풀이 방법(`method`)을 필수로 받아 답 원문과 함께 `/data/practice.jsonl`에 남기고, 팀×문항 FAIL 상한에 닿으면 더 받지 않는다(FORMAT은 세지 않음). 상한은 답 형식으로 정한다(12/12, `arena.js` `failCapOf`) — 선택 하나(`one_of`·지점·이름) 1번 · 숫자 1~2개 3번 · 미끼가 있는 관문(p64·p65) 1번 · 나머지 `ARENA_MAX_FAILS`(기본 20). 답 칸이 작으면 20번 안에 모든 경우를 낼 수 있어서다(p10 지점 6곳 → 4번째, p04 단순 순위 → 2번째에 PASS). 문항 상한은 `get_problem`에 적힌다. **상한은 10분마다(벽시계 :00·:10·…) 모두 초기화된다**(12/12 최수민, `ARENA_FAIL_WINDOW_MS`). 운영진은 `GET·POST /api/admin/attempts`(`x-admin-key`, POST `{team, id}`)로 보고 되돌린다.
 
 ## 자비스톤 포털 · MCP · 현황판 (12/11 — 행사 본 경로)
 
