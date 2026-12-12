@@ -36,6 +36,7 @@
   .chip { display:inline-flex; align-items:center; gap:.4vw; padding:.7vh .8vw; border-radius:99px; font-size:2.1vh; font-weight:700; color:#111; flex:none }
   .chip b { flex:none }
   .chip b { font-weight:900 }
+  .allclear { display:inline-block; padding:1.5vh 1.5vw 1.5vh .3vw; font-size:4.6vh; line-height:1; font-weight:900; letter-spacing:.25em; text-shadow:0 0 1.2vh currentColor }
   .chip .rt { font-style:normal; font-weight:800; font-variant-numeric:tabular-nums; background:rgba(0,0,0,.18); padding:.2vh .6vw; border-radius:99px }
   .chip span { overflow:hidden; text-overflow:ellipsis }
   .empty { color:var(--mute); font-size:2.6vh; margin:auto }
@@ -73,6 +74,7 @@ let playing = false, audio = null;
 // 행은 팀 번호로 붙잡아 두고 내용만 바꾼다 — 순서가 바뀌면 FLIP(옛 자리 → 새 자리)으로 미끄러진다
 const fmt = (s) => `${Math.floor(s / 60)}:${(s % 60).toFixed(2).padStart(5, "0")}`; // 레이스 시간 1:19.23
 const rowEls = new Map();
+let ULTRA_TOTAL = 0; // 초고급 문항 수(/api/board byDiff) — 다 푼 팀은 칩 대신 ALL CLEAR(12/12 최수민)
 function renderRows(teams) {
   const box = document.getElementById("rows");
   if (!teams.length) { rowEls.clear(); box.innerHTML = `<div class="empty">아직 팀이 없어요 — 포털에서 팀을 고르면 여기에 나와요</div>`; return; }
@@ -87,7 +89,7 @@ function renderRows(teams) {
     const html = `
       <div class="team" style="color:${t.color}">${t.no}팀<small>${esc(t.name)}</small>${t.ace ? `<small class="ace">(Carry: ${esc(t.ace.name)} - ${t.ace.solved}문제)</small>` : ""}</div>
       <div class="cnt">${t.solved}<small>문제</small></div>
-      <div class="chips">${t.ultra.map((u) => `<span class="chip" style="background:${t.color}"><b>${esc(u.id)}</b><span>${esc(CHIP[u.id] ?? u.title)}</span>${u.id === "p97" && t.race ? `<i class="rt">${fmt(t.race.sec)} · ${t.race.rank}위</i>` : ""}</span>`).join("")}</div>`;
+      <div class="chips">${ULTRA_TOTAL && t.ultra.length >= ULTRA_TOTAL ? `<span class="allclear" style="color:${t.color}">ALL CLEAR</span>` : t.ultra.map((u) => `<span class="chip" style="background:${t.color}"><b>${esc(u.id)}</b><span>${esc(CHIP[u.id] ?? u.title)}</span>${u.id === "p97" && t.race ? `<i class="rt">${fmt(t.race.sec)} · ${t.race.rank}위</i>` : ""}</span>`).join("")}</div>`;
     if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
     box.appendChild(el); // 이미 있으면 새 순서 자리로 옮겨진다
   }
@@ -112,6 +114,7 @@ async function load() {
   document.getElementById("race").innerHTML = R
     ? `🏁 레이싱 최단기록<b>${fmt(R.sec)}</b>${R.name ? `<span style="color:${R.color ?? "inherit"}">${R.team}팀 ${esc(R.name)}</span> ` : ""}<small>(${R.rank}위${R.win ? " · 완주코드" : ""})</small>`
     : `🏁 레이싱 최단기록 <small>아직 완주 없음</small>`;
+  ULTRA_TOTAL = B.byDiff?.find((d) => d.difficulty === "초고급")?.total ?? 0;
   renderRows(teams);
   const first = !seen, fresh = [];
   seen ??= new Set();
