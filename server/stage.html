@@ -109,8 +109,9 @@ function renderRows(teams) {
 
 async function load() {
   const B = await fetch("/api/board", { cache: "no-store" }).then((r) => r.json());
-  // 푼 문제 많은 순(같으면 초고급 많은 순 → 팀 번호) — 순서가 바뀌면 행이 미끄러져 자리를 바꾼다(12/12 최수민)
-  const teams = [...B.teams].sort((a, b) => b.solved - a.solved || b.ultra.length - a.ultra.length || a.no - b.no);
+  // 푼 문제 많은 순 → 같으면 레이싱 최단기록 짧은 순(기록 없는 팀은 뒤) → 초고급 많은 순 → 팀 번호 — 순서가 바뀌면 행이 미끄러져 자리를 바꾼다(12/12 최수민)
+  const raceSec = (t) => t.race?.sec ?? Infinity;
+  const teams = [...B.teams].sort((a, b) => b.solved - a.solved || raceSec(a) - raceSec(b) || b.ultra.length - a.ultra.length || a.no - b.no);
   const R = B.race;
   document.getElementById("race").innerHTML = R
     ? `🏁 레이싱 최단기록<b>${fmt(R.sec)}</b>${R.name ? `<span style="color:${R.color ?? "inherit"}">${R.team}팀 ${esc(R.name)}</span> ` : ""}<small>(${R.rank}위${R.win ? " · 완주코드" : ""})</small>`
