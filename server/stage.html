@@ -36,6 +36,7 @@
   .chip { display:inline-flex; align-items:center; gap:.4vw; padding:.7vh .8vw; border-radius:99px; font-size:2.1vh; font-weight:700; color:#111; flex:none }
   .chip b { flex:none }
   .chip b { font-weight:900 }
+  .allclear small { font-size:2.6vh; letter-spacing:.02em; font-weight:800; margin-left:1.2vw; text-shadow:none }
   .allclear { display:inline-block; padding:1.5vh 1.5vw 1.5vh .3vw; font-size:4.6vh; line-height:1; font-weight:900; letter-spacing:.25em; text-shadow:0 0 1.2vh currentColor }
   .chip .rt { font-style:normal; font-weight:800; font-variant-numeric:tabular-nums; background:rgba(0,0,0,.18); padding:.2vh .6vw; border-radius:99px }
   .chip span { overflow:hidden; text-overflow:ellipsis }
@@ -89,7 +90,7 @@ function renderRows(teams) {
     const html = `
       <div class="team" style="color:${t.color}">${t.no}팀<small>${esc(t.name)}</small>${t.ace ? `<small class="ace">(Carry: ${esc(t.ace.name)} - ${t.ace.solved}문제)</small>` : ""}</div>
       <div class="cnt">${t.solved}<small>문제</small></div>
-      <div class="chips">${ULTRA_TOTAL && t.ultra.length >= ULTRA_TOTAL ? `<span class="allclear" style="color:${t.color}">ALL CLEAR</span>` : t.ultra.map((u) => `<span class="chip" style="background:${t.color}"><b>${esc(u.id)}</b><span>${esc(CHIP[u.id] ?? u.title)}</span>${u.id === "p97" && t.race ? `<i class="rt">${fmt(t.race.sec)} · ${t.race.rank}위</i>` : ""}</span>`).join("")}</div>`;
+      <div class="chips">${ULTRA_TOTAL && t.ultra.length >= ULTRA_TOTAL ? `<span class="allclear" style="color:${t.color}">ALL CLEAR${t.race ? `<small>(레이싱 최단기록: ${fmt(t.race.sec)})</small>` : ""}</span>` : t.ultra.map((u) => `<span class="chip" style="background:${t.color}"><b>${esc(u.id)}</b><span>${esc(CHIP[u.id] ?? u.title)}</span>${u.id === "p97" && t.race ? `<i class="rt">${fmt(t.race.sec)} · ${t.race.rank}위</i>` : ""}</span>`).join("")}</div>`;
     if (el.dataset.html !== html) { el.innerHTML = html; el.dataset.html = html; }
     box.appendChild(el); // 이미 있으면 새 순서 자리로 옮겨진다
   }
