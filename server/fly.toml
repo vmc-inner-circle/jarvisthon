@@ -91,7 +91,7 @@ primary_region = "nrt"
     handlers = ["tls", "http"]
 
 [[vm]]
-  size = "performance-1x"
+  size = "performance-4x"
   # 서버형 문항 서버 5개(파이썬 3 · node 2)를 같이 띄운다
-  # 12/12 15:00 연속 배포 뒤 1x가 CPU 한도를 다 써 Fly가 CPU를 막았다(steal 92%·전체 무응답) → 4x, 같은 날 유료 플랜 전환 뒤 performance-1x(전용 CPU)
-  memory = "2gb"
+  # 12/12 15:00 연속 배포 뒤 1x가 CPU 한도를 다 써 Fly가 CPU를 막았다(steal 92%·전체 무응답) → 4x, 같은 날 유료 플랜 전환 뒤 performance-1x(전용 CPU) → 부하 60%라 performance-4x(문항 서버 5개 + 메인이 CPU를 나눠 씀)
+  memory = "8gb"

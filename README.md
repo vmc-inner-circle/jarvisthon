@@ -71,7 +71,7 @@ npx github:vmc-inner-circle/jarvisthon
 
 ## 운영진: 서버
 
-**운영 중: Fly.io app `jarvisthon`**(도쿄 nrt, performance-1x 2GB — 12/12 shared-cpu-1x가 CPU 한도 소진으로 막혀 전용 CPU로 올림(유료 플랜), 볼륨 `jarvisthon_data`→`/data`, 상시 1대) · 주소 `wss://jarvisthon.vibemafiaclub.com/runtime`(호스팅케이알 CNAME → `jarvisthon.fly.dev`) · Free 플랜(월 $5 사용량 안) · **행사 후 `fly apps destroy jarvisthon`**
+**운영 중: Fly.io app `jarvisthon`**(도쿄 nrt, performance-4x 8GB — 12/12 shared-cpu-1x가 CPU 한도 소진으로 막혀 전용 CPU로 올림(유료 플랜), 볼륨 `jarvisthon_data`→`/data`, 상시 1대) · 주소 `wss://jarvisthon.vibemafiaclub.com/runtime`(호스팅케이알 CNAME → `jarvisthon.fly.dev`) · Free 플랜(월 $5 사용량 안) · **행사 후 `fly apps destroy jarvisthon`**
 
 ```bash
 uv run server/ship.py --dry-run   # 두 레포 main 확인 → 빌드(약 2분) → 배포본과 무엇이 다른지(배포 안 함)
