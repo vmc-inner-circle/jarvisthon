@@ -31,8 +31,9 @@
   .team .ace { display:block; margin-left:0; margin-top:.5vh; font-size:1.8vh; color:#EDEDF2; overflow:hidden; text-overflow:ellipsis }
   .cnt { font-size:4.4vh; font-weight:800; font-variant-numeric:tabular-nums }
   .cnt small { font-size:2vh; color:var(--mute); font-weight:500; margin-left:.3vw }
-  .chips { display:flex; gap:.8vw; overflow:hidden; white-space:nowrap }
-  .chip { display:inline-flex; align-items:center; gap:.6vw; padding:.7vh 1.1vw; border-radius:99px; font-size:2.2vh; font-weight:700; color:#111; max-width:28vw; min-width:0; flex:0 1 auto }
+  .chips { display:flex; gap:.6vw; overflow:hidden; white-space:nowrap }
+  /* 칩 문구가 짧아져(CHIP) 5개가 한 줄에 다 들어간다 — 줄이지 않는다 */
+  .chip { display:inline-flex; align-items:center; gap:.5vw; padding:.7vh .9vw; border-radius:99px; font-size:2.2vh; font-weight:700; color:#111; flex:none }
   .chip b { flex:none }
   .chip b { font-weight:900 }
   .chip span { overflow:hidden; text-overflow:ellipsis }
@@ -62,6 +63,8 @@
 <script>
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
 const SHOW_MS = 5000, GAP_MS = 500;
+// 칩에는 문항 제목 대신 짧은 문구(12/12 최수민). 없는 문항은 제목 그대로
+const CHIP = { p61: "문자 인증 받기", p62: "캡챠 뚫기", p63: "전화 인증 받기", p65: "전화 인증 걸기", p97: "레이싱 1등" };
 let seen = null; // 이미 본 '팀:문항' — 처음 불러올 때 있던 건은 축하하지 않는다
 const queue = [];
 let playing = false, audio = null;
@@ -77,7 +80,7 @@ async function load() {
     <div class="t" style="border-left-color:${t.color}">
       <div class="team" style="color:${t.color}">${t.no}팀<small>${esc(t.name)}</small>${t.ace ? `<small class="ace">(Carry: ${esc(t.ace.name)} - ${t.ace.solved}문제)</small>` : ""}</div>
       <div class="cnt">${t.solved}<small>문제</small></div>
-      <div class="chips">${t.ultra.map((u) => `<span class="chip" style="background:${t.color}"><b>${esc(u.id)}</b><span>${esc(u.title)}</span></span>`).join("")}</div>
+      <div class="chips">${t.ultra.map((u) => `<span class="chip" style="background:${t.color}"><b>${esc(u.id)}</b><span>${esc(CHIP[u.id] ?? u.title)}</span></span>`).join("")}</div>
     </div>`).join("") : `<div class="empty">아직 팀이 없어요 — 포털에서 팀을 고르면 여기에 나와요</div>`;
   const first = !seen, fresh = [];
   seen ??= new Set();
