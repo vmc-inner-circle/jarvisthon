@@ -9,8 +9,9 @@
 import { readState, writeJsonAtomic } from "./store.js";
 
 // 행사 후 개인 재도전(ARENA_SOLO_UNTIL)에서 닫는 문항 — 풀 때마다 운영진 계정에서 돈이 나간다(12/14 최수민).
-// p61 SOLAPI 문자 · p63 SOLAPI 음성(건당 약 200원) · p64 Resend 메일 · p65 Vapi 상담봇 통화(분당 과금). p62는 이 서버 페이지만 써서 연다.
-export const SOLO_CLOSED = { p61: "인증 문자", p63: "인증 전화", p64: "인증 메일", p65: "상담봇 통화" };
+// p61 SOLAPI 문자 · p63 SOLAPI 음성(건당 약 200원) · p64 Resend 메일 · p65 Vapi 상담봇 통화(분당 과금, 12/14 번호·assistant 삭제)
+// · p34 거래처 AI(Claude API haiku — start.sh가 문항 서버를 띄우지 않고 fly.toml에서 8034를 뺐다). p62는 이 서버 페이지만 써서 연다.
+export const SOLO_CLOSED = { p34: "거래처 AI(Claude API)", p61: "인증 문자", p63: "인증 전화", p64: "인증 메일", p65: "상담봇 통화" };
 import fs from "node:fs";
 import crypto from "node:crypto";
 

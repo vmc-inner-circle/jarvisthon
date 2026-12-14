@@ -55,17 +55,7 @@ primary_region = "nrt"
     port = 8032
     handlers = ["tls", "http"]
 
-# 서버형 문항 서버 — https://jarvisthon.vibemafiaclub.com:8034/ (p34 수금 협상, 거래처 AI = Claude API haiku, secrets ANTHROPIC_API_KEY)
-[[services]]
-  internal_port = 8034
-  protocol = "tcp"
-  auto_stop_machines = "off"
-  auto_start_machines = true
-  min_machines_running = 1
-
-  [[services.ports]]
-    port = 8034
-    handlers = ["tls", "http"]
+# p34 문항 서버(:8034, 거래처 AI = Claude API haiku)는 12/14 개인 재도전에서 닫았다 — 행사 모드로 되돌리면 이 서비스 블록을 git 기록에서 되살린다
 
 # 서버형 문항 서버 — https://jarvisthon.vibemafiaclub.com:8097/ (p97 나이트 서킷, node)
 [[services]]

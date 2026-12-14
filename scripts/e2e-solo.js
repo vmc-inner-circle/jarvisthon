@@ -66,12 +66,12 @@ else try {
     assert.equal(me.solo, true);
     assert.equal(me.team, null);
     assert.equal(me.score.solved, 0);
-    assert.equal((await get("/api/problems", t)).problems.length, 96);
+    assert.equal((await get("/api/problems", t)).problems.length, 95);
   }
   assert.doesNotMatch(JSON.stringify(await rpc(A, "tools/list")), /report_usage|팀원/);
   assert.match(await tool(A, "list_problems", {}), /개인 재도전/);
   assert.match(await tool(A, "get_problem", { id: "p01" }), /get_assets/);
-  for (const id of ["p61", "p63", "p64", "p65"]) {
+  for (const id of ["p34", "p61", "p63", "p64", "p65"]) {
     assert.match(await tool(A, "get_problem", { id }), /닫았어요/);
     assert.match(await tool(A, "get_assets", { id }), /닫았어요/);
     assert.match(await tool(A, "submit_answer", { id, answer: {}, method: "닫힌 문항 제출 확인용" }), /닫았어요/);
@@ -110,7 +110,7 @@ else try {
   assert.equal((await call("/api/me", A)).status, 401);
   assert.equal((await call("/mcp", A, { method: "tools/list", id: 1 })).status, 401);
   assert.equal((await call("/mcp?t=" + old, "", { method: "tools/list", id: 1 })).status, 401);
-  console.log("PASS 행사 MCP 호환 · 개인 96문항(비용 문항 4개 닫힘) · MCP 실채점 · 계정 분리 · 재접속 · 행사 보존 · 마감");
+  console.log("PASS 행사 MCP 호환 · 개인 95문항(비용 문항 5개 닫힘) · MCP 실채점 · 계정 분리 · 재접속 · 행사 보존 · 마감");
 } finally {
   server.close();
   arena.flush();
