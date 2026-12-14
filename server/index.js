@@ -24,18 +24,21 @@ const hub = createHub({
 });
 
 const dataDir = path.dirname(process.env.STATE_FILE || path.resolve("state.json"));
+const soloUntil = process.env.ARENA_SOLO_UNTIL;
+const logFile = path.join(dataDir, soloUntil ? "solo.jsonl" : "practice.jsonl");
 const practice = createPractice({
   dir: process.env.PROBLEMS_DIR || path.resolve("problems"),
-  logFile: path.join(dataDir, "practice.jsonl"),
+  logFile,
   isMember: (key) => hub.member(key),
 });
 
-const challenge = createChallenge({ stateFile: path.join(dataDir, "challenge.json") });
+const challenge = createChallenge({ stateFile: path.join(dataDir, soloUntil ? "retry-gates.json" : "challenge.json") });
 // 자비스톤 포털·MCP·현황판(12/11) — 토큰은 www /jarvisthon/mcp가 ARENA_SECRET으로 서명한다
 const arena = createArena({
   practice,
   stateFile: path.join(dataDir, "arena.json"),
-  logFile: path.join(dataDir, "practice.jsonl"),
+  soloUntil,
+  logFile,
   secret: process.env.ARENA_SECRET,
   adminKey: process.env.ARENA_ADMIN_KEY || process.env.CHALLENGE_ADMIN_KEY,
   baseUrl: process.env.PUBLIC_URL || "https://jarvisthon.vibemafiaclub.com",

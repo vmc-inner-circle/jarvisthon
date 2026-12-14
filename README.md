@@ -46,6 +46,12 @@ npx github:vmc-inner-circle/jarvisthon
 - 디스코드에 연결된 런타임만 쓸 수 있다. 제출은 1초에 한 번.
 - **풀면 통과**(12/11): 따로 본 채점이 없다 — 풀이 시간 안에 여기서 받은 PASS가 곧 점수다. 사람이 만든 답·인증번호는 시상 전 세션 로그 감사로 0점 처리한다. **찍기도 금지**(12/11 최수민) — `submit_answer`는 풀이 방법(`method`)을 필수로 받아 답 원문과 함께 `/data/practice.jsonl`에 남기고, 팀×문항 FAIL 상한에 닿으면 더 받지 않는다(FORMAT은 세지 않음). 상한은 답 형식으로 정한다(12/12, `arena.js` `failCapOf`) — 선택 하나(`one_of`·지점·이름) 1번 · 숫자 1~2개 3번 · 미끼가 있는 관문(p64·p65) 1번 · 나머지 `ARENA_MAX_FAILS`(기본 20). 답 칸이 작으면 20번 안에 모든 경우를 낼 수 있어서다(p10 지점 6곳 → 4번째, p04 단순 순위 → 2번째에 PASS). 문항 상한은 `get_problem`에 적힌다. **상한은 10분마다(벽시계 :00·:10·…) 모두 초기화된다**(12/12 최수민, `ARENA_FAIL_WINDOW_MS`). 운영진은 `GET·POST /api/admin/attempts`(`x-admin-key`, POST `{team, id}`)로 보고 되돌린다.
 
+## 행사 후 개인 재도전
+
+운영 환경에서 `ARENA_SOLO_UNTIL` 시각(2027년 1월 13일 0시, 한국 시간)까지 `https://www.vibemafiaclub.com/jarvisthon/mcp`에 로그인하고 개인 연결 안내를 복사한다. 행사 때 연결한 MCP 주소는 교체한다. 개인 모드는 서명된 `mode: "solo"` 토큰만 받고 팀을 고르지 않는다. 같은 계정으로 돌아오면 해결 기록이 이어진다. 사용량 보고는 받지 않는다.
+
+`/api/board`와 현장 화면은 행사 때의 `arena.json`과 레이싱 기록만 읽는다. 재도전은 `/data/solo.json`, `retry-gates.json`, `solo-races.jsonl`을 쓴다. 시한이 지나면 개인 로그인과 제출은 닫히며 파일은 보존한다. 환경 변수를 제거하면 기존 행사 모드가 된다. 로컬 검증은 `node scripts/e2e-solo.js`.
+
 ## 자비스톤 포털 · MCP · 현황판 (12/11 — 행사 본 경로)
 
 12/11 싱크 5에서 참가 방식을 바꿨다: 디스코드 대신 **각자 쓰던 에이전트에 자비스톤 MCP만 붙여** 푼다. 위 런타임·디스코드 경로는 예비로 남는다.

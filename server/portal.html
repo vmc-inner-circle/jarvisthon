@@ -65,6 +65,22 @@
   .md code { background:#0B0B0F; border-radius:4px; padding:1px 4px }
   .md pre code { padding:0 }
   .files { font-family:"SF Mono",Menlo,monospace; font-size:12px; color:var(--mute); max-height:160px; overflow:auto; border:1px solid var(--line); border-radius:8px; padding:8px 10px }
+  .solo-score { background:linear-gradient(120deg,#29221a,#17171d 75%) }
+  .solo-score .score { gap:12px }
+  .solo-score b { font-variant-numeric:tabular-nums }
+  .solo-score progress { display:block; margin:12px 0; width:100%; height:7px; border:0; border-radius:8px; overflow:hidden; background:#38363b; accent-color:var(--amber) }
+  progress::-webkit-progress-bar { background:#38363b }
+  progress::-webkit-progress-value { background:var(--amber) }
+  .solo-score .mute { color:#bdb6ad; line-height:1.6 }
+  .solo-score .until { margin-left:auto }
+  .solo-connect p { line-height:1.65; color:#bdbdc8 }
+  .solo-connect button { padding:11px 16px }
+  @media(max-width:600px) {
+    .solo-score .until { margin-left:0; flex-basis:100% }
+    .p { grid-template-columns:34px minmax(0,1fr); padding:12px }
+    .p .right { grid-column:2; display:flex; align-items:center; gap:8px; justify-content:flex-end }
+    .tabs button { padding:6px 9px }
+  }
 </style>
 <script src="https://cdn.jsdelivr.net/npm/marked@12.0.2/marked.min.js"></script>
 </head>
@@ -90,12 +106,22 @@ async function api(path, body) {
   return j;
 }
 function copy(btn, txt) { navigator.clipboard.writeText(txt); const o = btn.textContent; btn.textContent = "복사됨"; setTimeout(() => (btn.textContent = o), 1200); }
+window.copySolo = async (btn) => {
+  const text = `${me.mcpUrl}\n\n위 주소로 자비스톤 MCP를 연결해 줘. 기존 자비스톤 연결이 있으면 이 주소로 교체하고, 남은 문제 목록을 보여 줘.`;
+  try {
+    await navigator.clipboard.writeText(text);
+    btn.textContent = "복사했어요";
+  } catch {
+    window.prompt("개인 연결 안내문을 복사해 주세요", text);
+  }
+};
 window.copyFrom = (btn, id) => copy(btn, document.getElementById(id).textContent);
 
 async function load() {
   if (!token) return render();
-  [me, teams] = await Promise.all([api("/api/me"), teams.length ? teams : fetch("/api/teams").then((r) => r.json())]);
-  if (me.team) data = await api("/api/problems");
+  me = await api("/api/me");
+  if (!me.solo && !teams.length) teams = await fetch("/api/teams").then((r) => r.json());
+  if (me.solo || me.team) data = await api("/api/problems");
   render();
 }
 window.pickTeam = async (no) => {
@@ -112,8 +138,8 @@ window.openD = async (id) => { openId = id; detail = await api("/api/problem/" +
 window.closeD = () => { openId = null; detail = null; renderD(); };
 document.addEventListener("keydown", (e) => { if (e.key === "Escape") closeD(); });
 const who = (p) => esc((p.solvedBy && p.solvedBy.length ? p.solvedBy : [p.by]).join(", "));
-const btn = (p) => p.mine ? `<button class="act" onclick="solve(event,'${p.id}',false)">그만 풀기</button>` : `<button class="act primary" onclick="solve(event,'${p.id}',true)">${p.mineSolved ? "다시 풀기" : "나도 풀기"}</button>`;
-const chips = (p) => p.solvers.length ? `<div class="who-chips">${p.solvers.map((n) => `<span class="${p.mine && n === me.name ? "me" : ""}">${esc(n)}</span>`).join("")}</div>` : "";
+const btn = (p) => p.mine ? `<button class="act" onclick="solve(event,'${p.id}',false)">그만 풀기</button>` : `<button class="act primary" onclick="solve(event,'${p.id}',true)">${p.mineSolved ? "다시 풀기" : me.solo ? "풀기 시작" : "나도 풀기"}</button>`;
+const chips = (p) => me.solo ? (p.mine ? `<span class="mute">풀이 중</span>` : "") : p.solvers.length ? `<div class="who-chips">${p.solvers.map((n) => `<span class="${p.mine && n === me.name ? "me" : ""}">${esc(n)}</span>`).join("")}</div>` : "";
 function renderD() {
   const ov = $("#ov"), dl = $("#dl");
   ov.className = dl.className = openId ? "on" : "";
@@ -124,7 +150,7 @@ function renderD() {
     <div class="mute">${d.id}</div><h2>${badge(d.difficulty, d.points)} ${esc(d.title)}</h2>
     <p class="mute" style="margin:0 0 10px">${esc(d.ask)}</p>
     <div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-bottom:14px">${act}
-      <span class="mute">${d.solvers.length ? `지금 풀고 있는 사람: ${d.solvers.map(esc).join(", ")}` : d.status === "solved" ? "" : "아직 아무도 안 풀고 있어요"}</span></div>
+      <span class="mute">${me.solo ? (d.mine ? "풀이 중" : "") : d.solvers.length ? `지금 풀고 있는 사람: ${d.solvers.map(esc).join(", ")}` : d.status === "solved" ? "" : "아직 아무도 안 풀고 있어요"}</span></div>
     <div class="card"><div class="mute">에이전트에게 이렇게 시켜 보세요</div><div class="row-copy"><pre id="ask1">자비스톤 ${d.id} 문제를 받아서 풀고 제출해 줘</pre><button class="copy" onclick="copyFrom(this,'ask1')">복사</button></div></div>
     <div class="md">${window.marked ? marked.parse(d.prompt) : `<pre>${esc(d.prompt)}</pre>`}</div>
     <h3 style="font-size:14px;margin:22px 0 8px">입력 파일 ${d.fileCount}개 · ${mb} <span class="mute">(에이전트가 MCP로 받아요)</span></h3>
@@ -141,12 +167,12 @@ function render() {
   if (!me) return;
   const t = me.teamInfo;
   document.documentElement.style.setProperty("--team", t ? t.color : "#FFB020");
-  let h = `<header><h1>JARVISTHON</h1>${t && me.team ? `<span class="chip" style="background:${t.color}">TEAM ${t.no} · ${esc(t.name)}</span>` : ""}<span class="who">${esc(me.name)}</span>${me.team && !changing ? `<button class="act" onclick="changeTeam()">팀 변경하기</button>` : ""}</header>`;
+  let h = `<header><h1>JARVISTHON</h1>${me.solo ? `<span class="chip" style="background:var(--amber)">개인 재도전</span>` : t && me.team ? `<span class="chip" style="background:${t.color}">TEAM ${t.no} · ${esc(t.name)}</span>` : ""}<span class="who">${esc(me.name)}</span>${me.team && !changing ? `<button class="act" onclick="changeTeam()">팀 변경하기</button>` : ""}</header>`;
   if (me.team && changing) {
     h += `<div class="card"><h2>어느 팀으로 옮길까요?</h2><p class="mute">지금은 TEAM ${t.no} · ${esc(t.name)}이에요. 옮기면 앞으로 푸는 문항 점수가 새 팀에 쌓이고, 지금까지 푼 점수는 TEAM ${t.no}에 남아요.</p><div class="teams">${teams.map((x) => `<button style="background:${x.color}${x.no === me.team ? ";outline:3px solid #fff;outline-offset:2px" : ""}" onclick="pickTeam(${x.no})">TEAM ${x.no}<br><small>${esc(x.name)}${x.no === me.team ? " · 지금 팀" : ""}</small></button>`).join("")}</div><div style="margin-top:12px"><button class="act" onclick="cancelChange()">취소</button></div></div>`;
     app.innerHTML = h; return;
   }
-  if (!me.team) {
+  if (!me.solo && !me.team) {
     if (me.open === false) h += `<div class="card"><details open><summary>내 에이전트에 MCP 연결하기 ${me.mcp ? `<span class="conn ok">● 연결됨${me.mcp.client ? ` · ${esc(me.mcp.client)}` : ""}</span>` : `<span class="conn">○ 아직 연결 전</span>`}</summary>
     <p class="mute">아래 글을 그대로 복사해 쓰던 에이전트(Claude Code·Codex 등)에 붙여 넣으세요. 링크에는 내 로그인 토큰이 들어 있어요 — 남에게 주지 마세요. 팀(팔찌)은 현장에서 정해지니 지금은 연결만 해 두세요.</p>
     <div class="row-copy"><pre id="c0">${esc(`${me.mcpUrl}\n\n위 링크의 MCP를 연결해줘`)}</pre><button class="copy" onclick="copyFrom(this,'c0')">복사</button></div>
@@ -155,12 +181,22 @@ function render() {
     app.innerHTML = h; return;
   }
   const s = data.score;
+  if (me.solo) {
+    const until = new Date(Date.parse(me.closeAt) - 1).toLocaleDateString("ko-KR", {timeZone:"Asia/Seoul",year:"numeric",month:"long",day:"numeric"});
+    h += `<div class="card solo-score"><div class="score"><b>${s.solved} / ${data.problems.length}</b><span>문항 해결 · ${s.points}점</span><span class="mute until">${until}까지 (한국 시간)</span></div>
+      <progress aria-label="해결한 문항" value="${s.solved}" max="${data.problems.length}"></progress>
+      <div class="mute">행사 점수는 그대로예요. 같은 계정으로 돌아오면 이어서 풀 수 있어요.</div></div>
+      <div class="card solo-connect"><strong>내 에이전트에 MCP 연결하기</strong> ${me.mcp ? `<span class="conn ok">● 연결됨 ${esc(me.mcp.client)}</span>` : ""}
+        <p class="mute">안내문을 복사해 Claude Code나 Codex에 붙여 넣으세요. 행사 때 연결했다면 새 주소로 교체해 주세요.<br>내 계정으로 접속할 수 있는 주소이니 다른 사람에게 공유하지 마세요.</p>
+        <button class="act primary" onclick="copySolo(this)">MCP 연결 안내 복사</button></div>`;
+  } else {
   const ask = `${me.mcpUrl}\n\n위 링크의 MCP를 연결해줘`;
   h += `<div class="card"><div class="score"><b>${s.points}점</b><span>${s.solved}문항 해결</span><span class="mute">팀원: ${data.members.map(esc).join(", ")}</span>${me.closeAt ? `<span class="mute">마감 ${new Date(me.closeAt).toLocaleTimeString("ko-KR",{hour:"2-digit",minute:"2-digit"})}</span>` : ""}${me.closed ? `<span class="chip" style="background:#FF4545">마감</span>` : ""}</div></div>`;
   h += `<div class="card"><details ${me.mcp ? "" : "open"}><summary>내 에이전트에 MCP 연결하기 ${me.mcp ? `<span class="conn ok">● 연결됨${me.mcp.client ? ` · ${esc(me.mcp.client)}` : ""}</span>` : `<span class="conn">○ 아직 연결 전</span>`}</summary>
     <p class="mute">아래 글을 그대로 복사해 쓰던 에이전트(Claude Code·Codex 등)에 붙여 넣으세요. 링크에는 내 로그인 토큰이 들어 있어요 — 남에게 주지 마세요. 연결한 뒤 에이전트에게 "자비스톤 문제 목록 보여 줘"라고 해 보세요.</p>
     <div class="row-copy"><pre id="c1">${esc(ask)}</pre><button class="copy" onclick="copyFrom(this,'c1')">복사</button></div>
   </details></div>`;
+  }
   if (data.locked) { h += `<div class="msg">문제는 ${new Date(data.openAt).toLocaleString("ko-KR",{month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit"})}에 공개돼요. 지금은 위의 MCP 연결까지만 해 두세요.</div>`; app.innerHTML = h; return; }
   const list = data.problems.filter((p) => tab === "all" || (tab === "open" ? p.status === "open" : tab === "mine" ? p.mine : p.status === "solved"));
   const cnt = (f) => data.problems.filter(f).length;
@@ -179,7 +215,7 @@ function render() {
   app.innerHTML = h;
 }
 load();
-setInterval(() => { if (token && me?.team && !changing && !document.hidden) load().then(() => openId && openD(openId)).catch(() => {}); }, 5000);
+setInterval(() => { if (token && (me?.solo || me?.team) && !changing && !document.hidden) load().then(() => openId && openD(openId)).catch(() => {}); }, 5000);
 </script>
 </body>
 </html>

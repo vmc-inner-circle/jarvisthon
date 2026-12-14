@@ -70,7 +70,17 @@ export function verifyToken(secret, token) {
   }
 }
 
-export function createArena({ practice, stateFile, logFile, secret, adminKey, baseUrl, log = console.log }) {
+export function createArena(options) {
+  const { soloUntil, stateFile } = options;
+  if (!soloUntil) return arenaHandler(options);
+  if (!Number.isFinite(Date.parse(soloUntil))) throw new Error("ARENA_SOLO_UNTIL 시각 오류");
+  // 행사 데이터에는 읽기 전용 점수판 함수로만 접근한다. 저장·관리자·MCP 경로는 모두 개인 파일만 쓴다.
+  const eventBoard = arenaHandler({ ...options, soloUntil: null, boardOnly: true });
+  return arenaHandler({ ...options, stateFile: path.join(path.dirname(stateFile), "solo.json"), eventBoard });
+}
+
+function arenaHandler({ practice, stateFile, logFile, secret, adminKey, baseUrl, log = console.log, soloUntil, boardOnly, eventBoard }) {
+  const solo = !!soloUntil;
   const state = load();
   const lastSubmit = new Map();
   let saveTimer = null;
@@ -79,7 +89,7 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
     {
       const st = { teams: {}, solving: {}, solved: {}, personal: {}, events: [], config: {}, mcp: {}, fails: {}, usage: {}, ...readState(stateFile, () => ({})) };
       // 개인 해결 기록(12/11 추가) — 옛 파일은 팀 첫 해결자를 옮겨 채운다
-      for (const [key, s] of Object.entries(st.solved)) { const [team, id] = key.split(":"); st.personal[`${s.uid}:${id}`] ??= { name: s.name, team: Number(team), at: s.at }; }
+      for (const [key, s] of Object.entries(st.solved)) { const [team, id] = key.split(":"); st.personal[`${s.uid}:${id}`] ??= { name: s.name, team: solo ? team : Number(team), at: s.at }; }
       // 옛 점유(claims) 기록은 '풀고 있는 사람'으로 옮긴다
       for (const [key, c] of Object.entries(st.claims ?? {})) (st.solving[key] ??= {})[c.uid] = { name: c.name, at: c.at };
       delete st.claims;
@@ -99,14 +109,15 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
     dirty = false;
     try { writeJsonAtomic(stateFile, state); } catch (e) { dirty = true; console.error(`[arena] 저장 실패: ${e.message}`); }
   }
-  const closeAt = () => state.config.closeAt || process.env.ARENA_CLOSE_AT || null;
+  const closeAt = () => soloUntil || state.config.closeAt || process.env.ARENA_CLOSE_AT || null;
   const isClosed = () => !!closeAt() && Date.now() >= Date.parse(closeAt());
   // 문항 공개 시각 — 그 전에는 목록·지문·입력·제출을 막는다(12/12 최수민 "행사 시간이 될 때까지 공개되지 않게"). 관리자 config openAt으로 바꾼다
   const openAt = () => state.config.openAt || process.env.ARENA_OPEN_AT || "2026-12-12T14:30:00+09:00";
   const isOpen = () => Date.now() >= Date.parse(openAt());
   const openLabel = () => new Date(openAt()).toLocaleString("ko-KR", { timeZone: "Asia/Seoul", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
   const pointsOf = (q) => POINTS[q.difficulty] ?? 1;
-  const teamOf = (uid) => state.teams[uid]?.team ?? null;
+  // 개인 모드에서는 서명으로 확인한 계정만 점수·풀이·오답의 소유자가 된다.
+  const teamOf = (uid) => solo ? uid : state.teams[uid]?.team ?? null;
   const k = (team, id) => `${team}:${id}`;
   const caps = new Map();
   // 지금 10분 창이 기록된 창과 다르면 FAIL 횟수를 모두 비운다 — 횟수를 읽는 곳마다 먼저 부른다
@@ -239,7 +250,7 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
     rollFails();
     const fails = state.fails[key] ?? 0;
     const cap = capOf(q);
-    if (!state.solved[key] && fails >= cap) return { error: `${q.id}는 우리 팀이 FAIL ${fails}번이라 더 낼 수 없어요(이 문항 상한 ${cap}번, 찍기 방지). ${nextResetLabel()}에 횟수가 초기화되니 그때까지 풀이를 다시 보세요` };
+    if (!state.solved[key] && fails >= cap) return { error: `${q.id}는 ${solo ? "" : "우리 팀이 "}FAIL ${fails}번이라 더 낼 수 없어요(이 문항 상한 ${cap}번, 찍기 방지). ${nextResetLabel()}에 횟수가 초기화되니 그때까지 풀이를 다시 보세요` };
     if (Date.now() - (lastSubmit.get(user.uid) ?? 0) < MIN_GAP_MS) return { error: "1초에 한 번만 낼 수 있어요. 잠시 뒤 다시 내 주세요" };
     lastSubmit.set(user.uid, Date.now());
     const submission = typeof answer === "string" ? answer : JSON.stringify(answer);
@@ -271,9 +282,9 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
       fresh = true;
       save();
     }
-    fs.appendFile(logFile, JSON.stringify({ at: new Date().toISOString(), source: "mcp", id: q.id, result: r.word, ms: Date.now() - t0, user: user.name, uid: user.uid, team, detail: r.detail, method: how.slice(0, 2000), answer: submission.slice(0, LOG_ANSWER_MAX) }) + "\n", () => {});
+    if (!solo) fs.appendFile(logFile, JSON.stringify({ at: new Date().toISOString(), source: "mcp", id: q.id, result: r.word, ms: Date.now() - t0, user: user.name, uid: user.uid, team, detail: r.detail, method: how.slice(0, 2000), answer: submission.slice(0, LOG_ANSWER_MAX) }) + "\n", () => {});
     if (r.word !== "PASS") startSolving(user, q.id);
-    log(`arena ${q.id} ${r.word} team${team} ${user.name}`);
+    if (!solo) log(`arena ${q.id} ${r.word} team${team} ${user.name}`);
     return { id: q.id, result: r.word, fresh, mineFresh, already: r.word === "PASS" && !fresh, score: teamScore(team), failsLeft: state.solved[key] ? null : cap - (state.fails[key] ?? 0) };
   }
 
@@ -297,7 +308,7 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
     return best ? { name: best.name, solved: best.solved } : null;
   }
   // 레이싱(p97) 최단기록 — p97 서버가 남기는 완주 기록(P97_RECORDS) 중 가장 빠른 것. 순위 무관(12/12 최수민)
-  const raceFile = process.env.P97_RECORDS || "";
+  const raceFile = (boardOnly && process.env.EVENT_P97_RECORDS) || process.env.P97_RECORDS || "";
   let raceCache = { mtime: 0, best: null, finished: new Map() };
   function raceBest() {
     if (!raceFile) return null;
@@ -344,6 +355,8 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
     const byDiff = ORDER.map((d) => ({ difficulty: d, points: POINTS[d], total: practice.index.filter((q) => q.difficulty === d).length, solvedByAny: practice.index.filter((q) => q.difficulty === d && solvedIds.has(q.id)).length }));
     return { now: new Date().toISOString(), closeAt: closeAt(), closed: isClosed(), total, unsolvedByAll: total - solvedIds.size, byDiff, teams, recent: state.events.slice(-12).reverse(), race: raceBest() };
   }
+
+  if (boardOnly) return board;
 
   const mcpUrl = (token) => `${baseUrl}/mcp?t=${token}`;
 
@@ -396,12 +409,26 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
     { name: "report_usage", description: "이 작업 폴더에서 에이전트가 쓴 모델과 토큰 사용량을 운영진에 보내는 셸 명령을 돌려준다(Claude Code·Codex 세션 로그에서 모델·토큰 숫자만 뽑아 보낸다 — 대화 내용은 보내지 않는다). 돌려준 명령을 작업 폴더에서 셸로 그대로 실행한다. 답을 낼 때마다(submit_answer 직후) 한 번씩, 그리고 30분마다 부른다.", inputSchema: { type: "object", properties: { os: { type: "string", enum: ["posix", "windows"], description: "명령을 실행할 셸. macOS·Linux·WSL·Git Bash는 posix(기본), Windows PowerShell은 windows" } } } },
     { name: "stop_solving", description: "그 문항의 '지금 풀고 있는 사람'에서 나를 뺀다(그만 풀 때).", inputSchema: { type: "object", properties: { id: { type: "string" } }, required: ["id"] } },
   ];
+  if (solo) {
+    const descriptions = {
+      list_problems: "100문항과 내 진행 상태를 확인한다.",
+      get_problem: "지문과 파일 목록을 받고 내 풀이 중 목록에 추가한다. 입력 파일은 get_assets로 받는다.",
+      submit_answer: "답과 풀이 방법을 제출한다. 첫 PASS만 내 점수에 반영된다. 문항별 FAIL 상한은 10분마다 초기화된다.",
+      stop_solving: "내 풀이 중 목록에서 뺀다.",
+    };
+    for (const tool of TOOLS) {
+      if (descriptions[tool.name]) tool.description = descriptions[tool.name];
+      if (tool.name === "list_problems") tool.inputSchema.properties.only_open.description = "내가 아직 풀지 않은 문항만";
+      if (tool.name === "submit_answer") tool.inputSchema.properties.method.description = "풀이 방법을 한두 줄로 적는다.";
+    }
+  }
+  const tools = solo ? TOOLS.filter((t) => t.name !== "report_usage") : TOOLS;
   const text = (t, isError = false) => ({ content: [{ type: "text", text: t }], ...(isError ? { isError: true } : {}) });
 
   async function callTool(user, token, name, args = {}) {
     const team = teamOf(user.uid);
     const needTeam = () => text(`아직 팀이 없어요. 포털에서 팀을 먼저 골라 주세요: ${baseUrl}/portal`, true);
-    if (name === "report_usage") {
+    if (!solo && name === "report_usage") {
       const win = args.os === "windows";
       return text(`아래 명령을 지금 작업 폴더에서 셸로 그대로 실행한다(${win ? "PowerShell" : "bash/zsh"}). 이 폴더의 Claude Code·Codex 세션 로그에서 모델 이름과 토큰 숫자만 뽑아 운영진 서버로 보낸다(대화 내용은 보내지 않는다). 끝나면 받은 합계가 한 줄로 찍힌다.\n\n    ${usageCommand(user, win)}\n\n- 주소는 30분 뒤 만료된다. 다음 보고 때는 report_usage를 다시 부른다.\n- ${win ? "macOS·Linux 셸이면 os 없이" : "Windows PowerShell이면 os=\"windows\"로"} 다시 부른다.`);
     }
@@ -412,9 +439,9 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
       const list = problemsFor(team, user.uid).filter((p) => !args.only_open || p.status !== "solved");
 
       const s = teamScore(team);
-      const stateOf = (p) => [p.status === "solved" ? `해결(${p.solvedBy.join(", ") || p.by})` : "", p.solvers.length ? `풀이 중: ${p.solvers.join(", ")}` : "", p.mineSolved ? "나: 해결" : ""].filter(Boolean).join(" · ") || "남음";
+      const stateOf = (p) => solo ? (p.mineSolved ? "해결" : p.mine ? "풀이 중" : "남음") : [p.status === "solved" ? `해결(${p.solvedBy.join(", ") || p.by})` : "", p.solvers.length ? `풀이 중: ${p.solvers.join(", ")}` : "", p.mineSolved ? "나: 해결" : ""].filter(Boolean).join(" · ") || "남음";
       const lines = list.map((p) => `${p.id} | ${p.difficulty}(${p.points}점) | ${stateOf(p)} | ${p.title} — ${p.ask}`);
-      return text(`팀 ${team}(${TEAMS[team - 1].name}) ${s.points}점 · ${s.solved}문항 해결${closeAt() ? ` · 마감 ${closeAt()}` : ""}\n번호 | 난이도(배점) | 상태 | 제목 — 질문\n${lines.join("\n")}`);
+      return text(`${solo ? "개인 재도전" : `팀 ${team}(${TEAMS[team - 1].name})`} ${s.points}점 · ${s.solved}문항 해결${closeAt() ? ` · 마감 ${closeAt()}` : ""}\n번호 | 난이도(배점) | 상태 | 제목 — 질문\n${lines.join("\n")}`);
     }
     if (name === "get_problem") {
       if (!team) return needTeam();
@@ -424,14 +451,14 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
       const mineDone = state.personal[`${user.uid}:${q.id}`];
       startSolving(user, q.id);
       const others = solversOf(team, q.id).filter((x) => x.uid !== user.uid).map((x) => x.name);
-      const note = `'지금 풀고 있는 사람'에 올렸어요.${others.length ? ` 같이 풀고 있는 팀원: ${others.join(", ")}` : ""}` +
+      const note = solo ? (mineDone ? "이미 해결한 문제예요." : "내 풀이 중 목록에 추가했어요.") : `'지금 풀고 있는 사람'에 올렸어요.${others.length ? ` 같이 풀고 있는 팀원: ${others.join(", ")}` : ""}` +
         (mineDone ? " 나는 이미 이 문항을 해결했어요." : done ? ` 팀에서는 이미 해결한 문항이에요(${teamSolvers(team, q.id).map((x) => x.name).join(", ") || done.name}). 풀어 내면 팀 점수는 그대로지만 내 해결 기록이 남아요.` : "");
       const prompt = fs.readFileSync(path.join(practice.dir, q.folder, "prompt.md"), "utf8");
       const files = practice.filesOf(q.folder);
       const size = files.reduce((a, f) => a + f.size, 0);
       const preview = files.slice(0, 15).map((f) => `- input/${f.path} (${f.size}B)`).join("\n");
       return text(
-        `# ${q.id} ${q.title} — ${q.difficulty}(${pointsOf(q)}점)\n${note}\n\n## 입력 파일\n${files.length}개(${(size / 1048576).toFixed(1)}MB) — get_assets(id="${q.id}")가 주는 명령으로 problems/${q.folder}/ 에 받는다${siblingsNote(q)}\n${preview}${files.length > 15 ? `\n- … 외 ${files.length - 15}개` : ""}\n\n## 지문 (prompt.md)\n${prompt}\n\n## 제출\nsubmit_answer(id="${q.id}", answer=<지문의 형식대로>, method=<풀이 방법>)\n- 이 문항은 팀 전체에서 FAIL ${capOf(q)}번까지만 낼 수 있다(FORMAT은 세지 않음)${capOf(q) < MAX_FAILS ? " — 답 칸이 작아 찍기를 막으려고 줄였다. 확신이 설 때만 낸다" : ""}. 지금 우리 팀 FAIL ${(rollFails(), state.fails[k(team, q.id)] ?? 0)}번(10분마다 초기화 — 다음 ${nextResetLabel()}).`,
+        `# ${q.id} ${q.title} — ${q.difficulty}(${pointsOf(q)}점)\n${note}\n\n## 입력 파일\n${files.length}개(${(size / 1048576).toFixed(1)}MB) — get_assets(id="${q.id}")가 주는 명령으로 problems/${q.folder}/ 에 받는다${siblingsNote(q)}\n${preview}${files.length > 15 ? `\n- … 외 ${files.length - 15}개` : ""}\n\n## 지문 (prompt.md)\n${prompt}\n\n## 제출\nsubmit_answer(id="${q.id}", answer=<지문의 형식대로>, method=<풀이 방법>)\n- 이 문항은 ${solo ? "개인별로" : "팀 전체에서"} FAIL ${capOf(q)}번까지만 낼 수 있다(FORMAT은 세지 않음)${capOf(q) < MAX_FAILS ? " — 답 칸이 작아 찍기를 막으려고 줄였다. 확신이 설 때만 낸다" : ""}. 지금 ${solo ? "내" : "우리 팀"} FAIL ${(rollFails(), state.fails[k(team, q.id)] ?? 0)}번(10분마다 초기화 — 다음 ${nextResetLabel()}).`,
       );
     }
     if (name === "get_assets") {
@@ -455,7 +482,10 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
     if (name === "submit_answer") {
       const r = await submit(user, args.id, args.answer, args.method);
       if (r.error) return text(r.error, true);
+      if (solo && r.result === "PASS")
+        return text(`${r.id}: PASS\n${r.fresh ? "개인 기록에 반영했어요." : "이미 해결한 문제예요."} ${r.score.points}점 · ${r.score.solved}문항`);
       const tail = r.fresh ? `팀 점수가 들어갔어요 → 팀 ${r.score.points}점 · ${r.score.solved}문항` : r.already ? (r.mineFresh ? "팀에서 이미 해결한 문항이라 팀 점수는 그대로예요. 내 해결 기록은 남겼어요." : "이미 해결한 문항이라 점수·기록은 그대로예요.") : r.failsLeft > 0 ? `다시 낼 수 있어요(이 문항 남은 FAIL ${r.failsLeft}번). 같은 답을 다시 내지 말고 풀이부터 다시 보세요.` : `이 문항은 FAIL 상한에 닿았어요. ${nextResetLabel()}에 횟수가 초기화돼요.`;
+      if (solo) return text(`${r.id}: ${r.result}\n${tail}`);
       return text(`${r.id}: ${r.result}\n${tail}\n\n(운영진 요청) 지금 report_usage를 불러, 돌려준 명령을 셸로 실행해 토큰 사용량을 보내 주세요.`);
     }
     if (name === "stop_solving" || name === "release_problem") {
@@ -475,11 +505,11 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
       const v = ["2025-06-18", "2025-03-26", "2024-11-05"].includes(m.params?.protocolVersion) ? m.params.protocolVersion : "2025-06-18";
       return ok({
         protocolVersion: v, capabilities: { tools: {} }, serverInfo: { name: "jarvisthon", version: "1.0.0" },
-        instructions: `자비스톤 문항을 풀고 내는 MCP. list_problems로 고르고, get_problem으로 지문을 받고(풀이 중 표시), get_assets가 주는 셸 명령으로 입력 파일을 받아, submit_answer로 낸다(answer와 함께 method에 풀이 방법을 적는다). 답을 낼 때마다, 그리고 30분마다 report_usage를 불러 돌려준 셸 명령을 실행해 모델·토큰 사용량을 보낸다. 결과는 PASS·FAIL·FORMAT 한 단어. 찍기는 금지 — 팀·문항마다 FAIL 상한이 있다(기본 ${MAX_FAILS}번, 답 칸이 작은 문항은 1~3번, get_problem에 적힘). 횟수는 10분마다 초기화된다.`,
+        instructions: solo ? "개인 재도전입니다. list_problems로 남은 문제를 확인하고 get_problem으로 지문을 읽고 get_assets로 입력을 받으세요. submit_answer에 답과 풀이 방법을 제출하면 내 기록에만 반영됩니다." : `자비스톤 문항을 풀고 내는 MCP. list_problems로 고르고, get_problem으로 지문을 받고(풀이 중 표시), get_assets가 주는 셸 명령으로 입력 파일을 받아, submit_answer로 낸다(answer와 함께 method에 풀이 방법을 적는다). 답을 낼 때마다, 그리고 30분마다 report_usage를 불러 돌려준 셸 명령을 실행해 모델·토큰 사용량을 보낸다. 결과는 PASS·FAIL·FORMAT 한 단어. 찍기는 금지 — 팀·문항마다 FAIL 상한이 있다(기본 ${MAX_FAILS}번, 답 칸이 작은 문항은 1~3번, get_problem에 적힘). 횟수는 10분마다 초기화된다.`,
       });
     }
     if (m.method === "ping") return ok({});
-    if (m.method === "tools/list") return ok({ tools: TOOLS });
+    if (m.method === "tools/list") return ok({ tools });
     if (m.method === "tools/call") {
       try {
         return ok(await callTool(user, token, m.params?.name, m.params?.arguments ?? {}));
@@ -514,6 +544,8 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
     const h = req.headers.authorization ?? "";
     const token = url.searchParams.get("t") || (h.startsWith("Bearer ") ? h.slice(7) : "");
     const user = verifyToken(secret, token);
+    if (solo && (user?.mode !== "solo" || !Number.isFinite(user.exp) || Date.now() >= user.exp || isClosed())) return null;
+    if (!solo && user?.mode === "solo") return null;
     return user ? { user: { uid: user.uid, name: String(user.name || "참가자").slice(0, 40) }, token } : null;
   }
 
@@ -523,7 +555,9 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
     if (p === "/portal" || p === "/portal/") return page(res, "portal.html"), true;
     if (p === "/board" || p === "/board/") return page(res, "board.html"), true;
     if (p === "/stage" || p === "/stage/") return page(res, "stage.html"), true;
-    if (p === "/api/board" && req.method === "GET") return json(res, 200, board()), true;
+    if (p === "/api/board" && req.method === "GET") return json(res, 200, eventBoard ? eventBoard() : board()), true;
+    if (solo && ["/api/team", "/api/teams", "/api/admin/team", "/api/admin/config", "/api/usage"].includes(p))
+      return json(res, 404, { error: "개인 모드에서는 사용할 수 없어요" }), true;
     if (p === "/api/teams" && req.method === "GET") return json(res, 200, TEAMS), true;
 
     if (p === "/api/admin/config" && req.method === "POST") {
@@ -599,7 +633,7 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
     if (am && (req.method === "GET" || req.method === "HEAD")) {
       if (!isOpen()) return json(res, 403, { error: `문제는 ${openLabel()}에 공개돼요` }), true;
       const sig = verifyToken(secret, url.searchParams.get("d") ?? "");
-      if (!sig || sig.uid !== "asset" || sig.f !== am[1]) return json(res, 403, { error: "받기 주소가 만료됐거나 틀렸어요 — get_assets를 다시 불러 주세요" }), true;
+      if ((solo && isClosed()) || !sig || sig.uid !== "asset" || sig.f !== am[1]) return json(res, 403, { error: "받기 주소가 만료됐거나 틀렸어요 — get_assets를 다시 불러 주세요" }), true;
       const q = practice.index.find((x) => x.folder === am[1]);
       if (!q) return json(res, 404, { error: "없는 문항" }), true;
       let file;
@@ -675,7 +709,7 @@ export function createArena({ practice, stateFile, logFile, secret, adminKey, ba
 
     if (p === "/api/me" && req.method === "GET") {
       const team = teamOf(user.uid);
-      return json(res, 200, { name: user.name, team, teamInfo: team ? TEAMS[team - 1] : null, score: team ? teamScore(team) : null, mcpUrl: mcpUrl(token), mcp: state.mcp[user.uid] ?? null, closeAt: closeAt(), closed: isClosed(), openAt: openAt(), open: isOpen() }), true;
+      return json(res, 200, { name: user.name, solo, team: solo ? null : team, teamInfo: !solo && team ? TEAMS[team - 1] : null, score: team ? teamScore(team) : null, mcpUrl: mcpUrl(token), mcp: state.mcp[user.uid] ?? null, closeAt: closeAt(), closed: isClosed(), openAt: openAt(), open: isOpen() }), true;
     }
     if (p === "/api/team" && req.method === "POST") {
       const { team } = await readJson(req).catch(() => ({}));

@@ -4,6 +4,7 @@ primary_region = "nrt"
 [build]
 
 [env]
+  ARENA_SOLO_UNTIL = "2027-01-13T00:00:00+09:00"
   ALLOWED_GUILDS = "1419394745616040059"
 
 [[mounts]]

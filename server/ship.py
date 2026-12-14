@@ -139,7 +139,7 @@ def check_ports() -> int:
     return bad
 
 
-STATE_FILES = ("arena", "state", "challenge")  # /data/<이름>.json — 점수판·런타임 연결·관문
+STATE_FILES = ("arena", "state", "challenge", "solo", "retry-gates")  # /data/<이름>.json — 점수판·런타임 연결·관문
 
 
 def backup_state() -> str:
