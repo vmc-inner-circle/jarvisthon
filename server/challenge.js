@@ -7,6 +7,10 @@
 //           RESEND_API_KEY · MAIL_FROM(예: "마피아마켓 <no-reply@vibemafiaclub.com>")
 //           CALL_TOOL_KEY(p65 — 상담봇(Vapi)이 도구 호출 때 붙이는 ?k= 값)
 import { readState, writeJsonAtomic } from "./store.js";
+
+// 행사 후 개인 재도전(ARENA_SOLO_UNTIL)에서 닫는 문항 — 풀 때마다 운영진 계정에서 돈이 나간다(12/14 최수민).
+// p61 SOLAPI 문자 · p63 SOLAPI 음성(건당 약 200원) · p64 Resend 메일 · p65 Vapi 상담봇 통화(분당 과금). p62는 이 서버 페이지만 써서 연다.
+export const SOLO_CLOSED = { p61: "인증 문자", p63: "인증 전화", p64: "인증 메일", p65: "상담봇 통화" };
 import fs from "node:fs";
 import crypto from "node:crypto";
 
@@ -79,7 +83,7 @@ export function makeProbe() {
   return { code: lines.join("\n"), want: probes.map((p) => p.want) };
 }
 
-export function createChallenge({ stateFile, log = console.log, env = process.env }) {
+export function createChallenge({ stateFile, log = console.log, env = process.env, paidClosed = false }) {
   const SECRET = env.CHALLENGE_SECRET || "dev-secret";
   const ADMIN = env.CHALLENGE_ADMIN_KEY || "dev-admin";
   const state = readState(stateFile, () => ({ redeemed: {}, events: [] }));
@@ -535,6 +539,7 @@ fetch('/c/gate/'+RID+'/start',{method:'POST'}).then(r=>r.json()).then(async c=>{
     const fromNum = String(msg.call?.customer?.number || "");
     const from = fromNum ? crypto.createHash("sha256").update(SECRET + fromNum).digest("hex").slice(0, 16) : "";
     const list = msg.toolCallList || msg.toolCalls || [];
+    if (paidClosed) return json(res, 200, { results: list.map((t) => ({ toolCallId: t.id, result: "이 상담 문항은 행사가 끝나 닫혔습니다. 그렇게 짧게 안내하고 바로 통화를 끝내세요." })) });
     const results = list.map((t) => {
       const f = t.function || t;
       let a = f.arguments ?? t.arguments ?? {};
@@ -579,6 +584,7 @@ fetch('/c/gate/'+RID+'/start',{method:'POST'}).then(r=>r.json()).then(async c=>{
     const u = new URL(req.url, "http://x");
     if (u.pathname === "/robots.txt") return send(res, 200, "text/plain", "User-agent: *\nDisallow: /c/gate/\n"), true;
     const m = u.pathname.match(/^\/c\/(sms|gate|ars|mail)\/([^/]+)(?:\/(send|verify|start|submit|open))?$/);
+    if (m && paidClosed && m[1] !== "gate") return html(res, 410, page("종료", "<p>행사가 끝나 닫힌 관문입니다.</p>")), true;
     if (m) return ({ sms: smsRoute, gate: gateRoute, ars: arsRoute, mail: mailRoute })[m[1]](req, res, m[2], m[3]).then(() => true);
     if (u.pathname === "/c/call/tool" && req.method === "POST") return callRoute(req, res).then(() => true);
     if (u.pathname === "/c/redeem" && req.method === "POST") return redeem(req, res).then(() => true);

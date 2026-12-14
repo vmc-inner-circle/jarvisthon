@@ -9,6 +9,7 @@
 // - /stage: 행사장 화면 — 팀별 해결 수·초고급 해결 칩, 팀이 초고급을 처음 풀면 소리·컨페티·5초 배너(12/11 최수민)
 // 채점은 practice.js의 연습 채점기를 그대로 쓴다(12/11 "풀면 통과" — 연습 입력 PASS가 곧 점수, REQUIREMENTS §0)
 import { readState, writeJsonAtomic } from "./store.js";
+import { SOLO_CLOSED } from "./challenge.js";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
@@ -95,6 +96,8 @@ export function createArena(options) {
 
 function arenaHandler({ practice, stateFile, logFile, secret, adminKey, baseUrl, log = console.log, soloUntil, boardOnly, eventBoard }) {
   const solo = !!soloUntil;
+  // 행사 후 재도전에서는 운영진 비용이 드는 문항(SOLO_CLOSED)을 목록에서 빼고 지문·제출도 막는다
+  const closedOf = (q) => solo && q && SOLO_CLOSED[q.id] ? `${q.id}는 행사 후 재도전에서 닫았어요(풀 때마다 ${SOLO_CLOSED[q.id]} 비용이 들어요).` : null;
   const state = load();
   const lastSubmit = new Map();
   let saveTimer = null;
@@ -189,7 +192,7 @@ function arenaHandler({ practice, stateFile, logFile, secret, adminKey, baseUrl,
       .map(([uid, v]) => ({ uid, name: v.name }));
   }
   function problemsFor(team, uid) {
-    return practice.index.map((q) => {
+    return practice.index.filter((q) => !closedOf(q)).map((q) => {
       const s = team ? state.solved[k(team, q.id)] : null;
       const solvers = team ? solversOf(team, q.id) : [];
       const solvedBy = team ? teamSolvers(team, q.id) : [];
@@ -257,6 +260,7 @@ function arenaHandler({ practice, stateFile, logFile, secret, adminKey, baseUrl,
     if (isClosed()) return { error: "제출이 마감됐어요" };
     const q = practice.byId.get(String(id ?? "").toLowerCase());
     if (!q) return { error: `없는 문항 번호: ${id}` };
+    if (closedOf(q)) return { error: closedOf(q) };
     if (answer === undefined || answer === null) return { error: "answer가 없어요 — 지문의 「결과 형식」대로 답을 넣어 주세요" };
     const how = typeof method === "string" ? method.trim() : "";
     if (how.length < 10) return { error: "method가 없어요 — 어떻게 풀었는지(쓴 도구·스크립트·판단 근거)를 한두 줄로 적어 주세요. 찍은 답은 0점 처리합니다" };
@@ -425,7 +429,7 @@ function arenaHandler({ practice, stateFile, logFile, secret, adminKey, baseUrl,
   ];
   if (solo) {
     const descriptions = {
-      list_problems: "100문항과 내 진행 상태를 확인한다.",
+      list_problems: "문항과 내 진행 상태를 확인한다.",
       get_problem: "지문과 파일 목록을 받고 내 풀이 중 목록에 추가한다. 입력 파일은 get_assets로 받는다.",
       submit_answer: "답과 풀이 방법을 제출한다. 첫 PASS만 내 점수에 반영된다. 문항별 FAIL 상한은 10분마다 초기화된다.",
       stop_solving: "내 풀이 중 목록에서 뺀다.",
@@ -461,6 +465,7 @@ function arenaHandler({ practice, stateFile, logFile, secret, adminKey, baseUrl,
       if (!team) return needTeam();
       const q = practice.byId.get(String(args.id ?? "").toLowerCase());
       if (!q) return text(`없는 문항 번호: ${args.id}`, true);
+      if (closedOf(q)) return text(closedOf(q), true);
       const done = state.solved[k(team, q.id)];
       const mineDone = state.personal[`${user.uid}:${q.id}`];
       startSolving(user, q.id);
@@ -478,6 +483,7 @@ function arenaHandler({ practice, stateFile, logFile, secret, adminKey, baseUrl,
     if (name === "get_assets") {
       const q = practice.byId.get(String(args.id ?? "").toLowerCase());
       if (!q) return text(`없는 문항 번호: ${args.id}`, true);
+      if (closedOf(q)) return text(closedOf(q), true);
       const files = practice.filesOf(q.folder);
       const size = files.reduce((a, f) => a + f.size, 0);
       const url = `${baseUrl}/api/assets/${q.folder}?d=${assetSig(q.folder)}`;
@@ -653,6 +659,7 @@ function arenaHandler({ practice, stateFile, logFile, secret, adminKey, baseUrl,
       if ((solo && isClosed()) || !sig || sig.uid !== "asset" || sig.f !== am[1]) return json(res, 403, { error: "받기 주소가 만료됐거나 틀렸어요 — get_assets를 다시 불러 주세요" }), true;
       const q = practice.index.find((x) => x.folder === am[1]);
       if (!q) return json(res, 404, { error: "없는 문항" }), true;
+      if (closedOf(q)) return json(res, 410, { error: closedOf(q) }), true;
       let file;
       try {
         file = await assetFile(q.folder);
@@ -673,6 +680,7 @@ function arenaHandler({ practice, stateFile, logFile, secret, adminKey, baseUrl,
       if (!auth(req, url)) return json(res, 401, { error: "토큰" }), true;
       const q = practice.index.find((x) => x.folder === bm[1]);
       if (!q) return json(res, 404, { error: "없는 문항" }), true;
+      if (closedOf(q)) return json(res, 410, { error: closedOf(q) }), true;
       res.writeHead(200, { "content-type": "application/x-tar" });
       const tar = spawn("tar", ["-c", "-C", path.join(practice.dir, q.folder), "prompt.md", "input"]);
       tar.stdout.pipe(res);
@@ -750,6 +758,7 @@ function arenaHandler({ practice, stateFile, logFile, secret, adminKey, baseUrl,
       if (!isOpen()) return json(res, 403, { error: `문제는 ${openLabel()}에 공개돼요` }), true;
       const q = practice.byId.get(dm[1].toLowerCase());
       if (!q) return json(res, 404, { error: "없는 문항" }), true;
+      if (closedOf(q)) return json(res, 410, { error: closedOf(q) }), true;
       return json(res, 200, problemDetail(team, user.uid, q)), true;
     }
     // 풀기 시작·그만 — /api/claim·/api/release는 옛 포털 탭을 위한 같은 뜻의 별칭
@@ -758,6 +767,7 @@ function arenaHandler({ practice, stateFile, logFile, secret, adminKey, baseUrl,
       const b = await readJson(req).catch(() => ({}));
       const q = practice.byId.get(String(b.id ?? "").toLowerCase());
       if (!q) return json(res, 404, { error: "없는 문항" }), true;
+      if (closedOf(q)) return json(res, 410, { error: closedOf(q) }), true;
       const on = p === "/api/solving" ? b.on !== false : p === "/api/claim";
       on ? startSolving(user, q.id) : stopSolving(user, q.id);
       return json(res, 200, { ok: true }), true;

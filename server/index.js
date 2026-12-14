@@ -32,7 +32,7 @@ const practice = createPractice({
   isMember: (key) => hub.member(key),
 });
 
-const challenge = createChallenge({ stateFile: path.join(dataDir, soloUntil ? "retry-gates.json" : "challenge.json") });
+const challenge = createChallenge({ stateFile: path.join(dataDir, soloUntil ? "retry-gates.json" : "challenge.json"), paidClosed: !!soloUntil });
 // 자비스톤 포털·MCP·현황판(12/11) — 토큰은 www /jarvisthon/mcp가 ARENA_SECRET으로 서명한다
 const arena = createArena({
   practice,
