@@ -7,14 +7,15 @@ import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import { createPractice } from "../server/practice.js";
-import { createArena, signToken } from "../server/arena.js";
+import { createArena, signToken, verifyToken } from "../server/arena.js";
 
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "solo-"));
 const stateFile = path.join(tmp, "arena.json");
 const logFile = path.join(tmp, "practice.jsonl");
+const alice = randomUUID();
 const event = JSON.stringify({
-  teams: { alice: { team: 1, name: "행사" } },
-  solved: { "1:p01": { uid: "alice", name: "행사", points: 1, at: new Date().toISOString() } },
+  teams: { [alice]: { team: 1, name: "행사" } },
+  solved: { "1:p01": { uid: alice, name: "행사", points: 1, at: new Date().toISOString() } },
 });
 fs.writeFileSync(stateFile, event);
 const dir = fileURLToPath(new URL("../server/problems", import.meta.url));
@@ -23,8 +24,10 @@ const secret = randomUUID();
 const serve = process.argv.includes("--serve");
 const exp = Date.now() + 3600000;
 const token = (uid, name, attrs = {}) => signToken(secret, { uid, name, mode: "solo", exp, ...attrs });
-const A = token("alice", "참가자");
+const A = token(alice, "참가자");
 const B = token("bob", "사용자");
+const eventClaims = { uid: alice, name: "참가자", exp: Date.parse("2026-12-13T06:00:00+09:00") };
+const old = signToken(secret, eventClaims);
 const server = http.createServer(async (req, res) => {
   if (serve && req.url === "/preview") return res.writeHead(302, { location: "/portal#t=" + A }).end();
   if (!(await arena(req, res))) res.writeHead(404).end();
@@ -45,10 +48,20 @@ const tool = async (t, name, args) =>
 
 if (serve) console.log(baseUrl + "/preview");
 else try {
-  for (const bad of ["bad", token("alice", "X", { mode: undefined }), token("alice", "X", { exp: 1 })])
+  for (const bad of [
+    "bad", old + ".extra", signToken(randomUUID(), eventClaims),
+    signToken(secret, { ...eventClaims, exp: eventClaims.exp - 1 }),
+    signToken(secret, { ...eventClaims, uid: "asset" }),
+    signToken(secret, { ...eventClaims, mode: "team" }),
+    signToken(secret, { ...eventClaims, mode: "solo" }),
+    token(alice, "X", { mode: undefined }), token(alice, "X", { exp: 1 }),
+  ])
     assert.equal((await call("/api/me", bad)).status, 401);
   assert.equal((await call("/api/team", A, { team: 1 })).status, 404);
-  for (const t of [A, B]) {
+  assert.equal(verifyToken(secret, old), null);
+  const init = await call("/mcp?t=" + old, "", { jsonrpc: "2.0", id: 1, method: "initialize" });
+  assert.equal((await init.json()).result.serverInfo.name, "jarvisthon");
+  for (const t of [A, B, old]) {
     const me = await get("/api/me", t);
     assert.equal(me.solo, true);
     assert.equal(me.team, null);
@@ -67,14 +80,15 @@ else try {
   arena.flush();
   const saved = JSON.parse(fs.readFileSync(path.join(tmp, "solo.json")));
   assert.equal(saved.fails["bob:p01"], 1);
-  assert.equal(saved.fails["alice:p01"], undefined);
-  assert.match(await submit(A, answer), /PASS.*\n.*1문항/);
+  assert.equal(saved.fails[alice + ":p01"], undefined);
+  assert.match(await submit(old, answer), /PASS.*\n.*1문항/);
   assert.equal((await get("/api/me", B)).score.solved, 0);
   assert.match(await tool(B, "list_problems", {}), /0문항 해결/);
   assert.doesNotMatch(await tool(A, "list_problems", { only_open: true }), /p01 \|/);
   arena.flush();
   arena = start();
-  assert.equal((await get("/api/me", token("alice", "다른 이름"))).score.solved, 1);
+  assert.equal((await get("/api/me", old)).score.solved, 1);
+  assert.equal((await get("/api/me", token(alice, "다른 이름"))).score.solved, 1);
   assert.equal((await get("/api/me", B)).score.solved, 0);
   assert.match(await submit(B, answer), /PASS/);
   const board = await get("/api/board", "");
@@ -87,7 +101,8 @@ else try {
   arena = start(new Date(1).toISOString());
   assert.equal((await call("/api/me", A)).status, 401);
   assert.equal((await call("/mcp", A, { method: "tools/list", id: 1 })).status, 401);
-  console.log("PASS 개인 100문항 · MCP 실채점 · 계정 분리 · 재접속 · 행사 보존 · 마감");
+  assert.equal((await call("/mcp?t=" + old, "", { method: "tools/list", id: 1 })).status, 401);
+  console.log("PASS 행사 MCP 호환 · 개인 100문항 · MCP 실채점 · 계정 분리 · 재접속 · 행사 보존 · 마감");
 } finally {
   server.close();
   arena.flush();

@@ -48,7 +48,7 @@ npx github:vmc-inner-circle/jarvisthon
 
 ## 행사 후 개인 재도전
 
-운영 환경에서 `ARENA_SOLO_UNTIL` 시각(2027년 1월 13일 0시, 한국 시간)까지 `https://www.vibemafiaclub.com/jarvisthon/mcp`에 로그인하고 개인 연결 안내를 복사한다. 행사 때 연결한 MCP 주소는 교체한다. 개인 모드는 서명된 `mode: "solo"` 토큰만 받고 팀을 고르지 않는다. 같은 계정으로 돌아오면 해결 기록이 이어진다. 사용량 보고는 받지 않는다.
+행사 때 연결한 MCP 주소는 재로그인이나 재설정 없이 그대로 쓴다. 처음 연결할 때는 `https://www.vibemafiaclub.com/jarvisthon/mcp`에 로그인하고 개인 연결 안내를 복사한다. 개인 모드는 행사 때 발급한 서명 토큰(원래 만료 시각 12월 13일 06시)과 개인용 토큰을 `ARENA_SOLO_UNTIL`(2027년 1월 13일 0시, 한국 시간)까지만 받는다. 팀 선택 없이 두 주소 모두 같은 계정의 개인 기록을 쓴다. 사용량 보고는 받지 않는다.
 
 `/api/board`와 현장 화면은 행사 때의 `arena.json`과 레이싱 기록만 읽는다. 재도전은 `/data/solo.json`, `retry-gates.json`, `solo-races.jsonl`을 쓴다. 시한이 지나면 개인 로그인과 제출은 닫히며 파일은 보존한다. 환경 변수를 제거하면 기존 행사 모드가 된다. 로컬 검증은 `node scripts/e2e-solo.js`.
 

@@ -55,19 +55,33 @@ export function signToken(secret, payload) {
   const sig = crypto.createHmac("sha256", secret).update(body).digest("base64url");
   return `${body}.${sig}`;
 }
-export function verifyToken(secret, token) {
+// 12/12 www가 발급한 행사 참가자 토큰만 개인 재도전 종료까지 같은 계정으로 인정한다.
+// 파일 다운로드·사용량 보고 등 다른 서명 주소의 유효 기간은 바꾸지 않는다.
+const EVENT_EXP = Date.parse("2026-12-13T06:00:00+09:00");
+function isEventToken(p) {
+  return p.exp === EVENT_EXP && typeof p.name === "string" &&
+    typeof p.uid === "string" && /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(p.uid) &&
+    Object.keys(p).length === 3;
+}
+
+function signedPayload(secret, token) {
   if (!secret || typeof token !== "string") return null;
-  const [body, sig] = token.split(".");
-  if (!body || !sig) return null;
+  const [body, sig, extra] = token.split(".");
+  if (!body || extra !== undefined || !/^[A-Za-z0-9_-]{43}$/.test(sig ?? "")) return null;
   const want = crypto.createHmac("sha256", secret).update(body).digest("base64url");
   if (sig.length !== want.length || !crypto.timingSafeEqual(Buffer.from(sig), Buffer.from(want))) return null;
   try {
     const p = JSON.parse(Buffer.from(body, "base64url").toString());
-    if (!p.uid || (p.exp && Date.now() > p.exp)) return null;
+    if (!p.uid) return null;
     return p;
   } catch {
     return null;
   }
+}
+
+export function verifyToken(secret, token) {
+  const p = signedPayload(secret, token);
+  return p?.exp && Date.now() > p.exp ? null : p;
 }
 
 export function createArena(options) {
@@ -543,10 +557,13 @@ function arenaHandler({ practice, stateFile, logFile, secret, adminKey, baseUrl,
   function auth(req, url) {
     const h = req.headers.authorization ?? "";
     const token = url.searchParams.get("t") || (h.startsWith("Bearer ") ? h.slice(7) : "");
-    const user = verifyToken(secret, token);
-    if (solo && (user?.mode !== "solo" || !Number.isFinite(user.exp) || Date.now() >= user.exp || isClosed())) return null;
-    if (!solo && user?.mode === "solo") return null;
-    return user ? { user: { uid: user.uid, name: String(user.name || "참가자").slice(0, 40) }, token } : null;
+    const user = solo ? signedPayload(secret, token) : verifyToken(secret, token);
+    if (!user) return null;
+    if (solo) {
+      const current = user.mode === "solo" && Number.isFinite(user.exp) && Date.now() < user.exp;
+      if (isClosed() || (!current && !isEventToken(user))) return null;
+    } else if (user.mode === "solo") return null;
+    return { user: { uid: user.uid, name: String(user.name || "참가자").slice(0, 40) }, token };
   }
 
   const handle = async function handle(req, res) {

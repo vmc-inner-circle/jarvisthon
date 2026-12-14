@@ -107,7 +107,7 @@ async function api(path, body) {
 }
 function copy(btn, txt) { navigator.clipboard.writeText(txt); const o = btn.textContent; btn.textContent = "복사됨"; setTimeout(() => (btn.textContent = o), 1200); }
 window.copySolo = async (btn) => {
-  const text = `${me.mcpUrl}\n\n위 주소로 자비스톤 MCP를 연결해 줘. 기존 자비스톤 연결이 있으면 이 주소로 교체하고, 남은 문제 목록을 보여 줘.`;
+  const text = `${me.mcpUrl}\n\n위 주소로 자비스톤 MCP를 연결해 줘. 연결한 뒤 남은 문제 목록을 보여 줘.`;
   try {
     await navigator.clipboard.writeText(text);
     btn.textContent = "복사했어요";
@@ -187,7 +187,7 @@ function render() {
       <progress aria-label="해결한 문항" value="${s.solved}" max="${data.problems.length}"></progress>
       <div class="mute">행사 점수는 그대로예요. 같은 계정으로 돌아오면 이어서 풀 수 있어요.</div></div>
       <div class="card solo-connect"><strong>내 에이전트에 MCP 연결하기</strong> ${me.mcp ? `<span class="conn ok">● 연결됨 ${esc(me.mcp.client)}</span>` : ""}
-        <p class="mute">안내문을 복사해 Claude Code나 Codex에 붙여 넣으세요. 행사 때 연결했다면 새 주소로 교체해 주세요.<br>내 계정으로 접속할 수 있는 주소이니 다른 사람에게 공유하지 마세요.</p>
+        <p class="mute">행사 때 연결한 MCP는 그대로 쓸 수 있어요. 처음 연결한다면 안내문을 복사해 Claude Code나 Codex에 붙여 넣으세요.<br>내 계정으로 접속할 수 있는 주소이니 다른 사람에게 공유하지 마세요.</p>
         <button class="act primary" onclick="copySolo(this)">MCP 연결 안내 복사</button></div>`;
   } else {
   const ask = `${me.mcpUrl}\n\n위 링크의 MCP를 연결해줘`;
