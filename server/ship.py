@@ -151,12 +151,16 @@ def backup_state() -> str:
     for name in STATE_FILES:
         dst = f"/data/backups/{name}-{ts}.json"
         for attempt in range(1, 6):
-            sh(["fly", "ssh", "console", "-a", APP, "-C",
-                f"sh -c 'mkdir -p /data/backups && test -f /data/{name}.json && cp /data/{name}.json {dst} || true'"])
-            txt = sh(["fly", "ssh", "console", "-a", APP, "-C", f"cat {dst}"], check=False)
-            if "No such file" in txt and attempt == 1:
-                print(f"  {name}: 본 파일 없음 — 건너뜀")
+            result = sh(["fly", "ssh", "console", "-a", APP, "-C",
+                f"sh -c 'mkdir -p /data/backups && if test -f /data/{name}.json; then "
+                f"cp /data/{name}.json {dst} && echo COPIED; else echo ABSENT; fi'"]).strip()
+            # 첫 개인 모드 배포에는 아직 개인 점수·인증 파일이 없다. fly는 cat 오류를 stderr에만 보낸다.
+            if result == "ABSENT" and name in ("solo", "retry-gates"):
+                print(f"  {name}: 개인 기록 생성 전 — 건너뜀")
                 break
+            if result != "COPIED":
+                sys.exit(f"{name} 원본 또는 복사 결과를 확인하지 못했다 — 배포하지 않는다")
+            txt = sh(["fly", "ssh", "console", "-a", APP, "-C", f"cat {dst}"])
             try:
                 json.loads(txt)
                 print(f"  {name}: {dst} ({len(txt.encode())}바이트, JSON 확인)")
