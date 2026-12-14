@@ -73,6 +73,11 @@
   progress::-webkit-progress-value { background:var(--amber) }
   .solo-score .mute { color:#bdb6ad; line-height:1.6 }
   .solo-score .until { margin-left:auto }
+  .solo-footer { display:flex; align-items:center; gap:12px; justify-content:space-between; flex-wrap:wrap }
+  .stage-link { display:inline-flex; align-items:center; gap:9px; padding:11px 15px; color:var(--amber); background:#ffb02010; border:1px solid #ffb02060; border-radius:10px; text-decoration:none; font-weight:750; font-size:14px }
+  .stage-link:hover { background:#ffb02022 }
+  .stage-link::before { content:""; width:7px; height:7px; background:#64edb6; border-radius:50%; box-shadow:0 0 9px #64edb660 }
+  @media(max-width:600px) { .stage-link { width:100%; justify-content:center; min-height:44px } }
   .solo-connect p { line-height:1.65; color:#bdbdc8 }
   .solo-connect button { padding:11px 16px }
   @media(max-width:600px) {
@@ -185,7 +190,9 @@ function render() {
     const until = new Date(Date.parse(me.closeAt) - 1).toLocaleDateString("ko-KR", {timeZone:"Asia/Seoul",year:"numeric",month:"long",day:"numeric"});
     h += `<div class="card solo-score"><div class="score"><b>${s.solved} / ${data.problems.length}</b><span>문항 해결 · ${s.points}점</span><span class="mute until">${until}까지 (한국 시간)</span></div>
       <progress aria-label="해결한 문항" value="${s.solved}" max="${data.problems.length}"></progress>
-      <div class="mute">행사 점수는 그대로예요. 같은 계정으로 돌아오면 이어서 풀 수 있어요.</div></div>
+      <div class="solo-footer"><div class="mute">행사 점수는 그대로예요. 같은 계정으로 돌아오면 이어서 풀 수 있어요.</div>
+        <a class="stage-link" href="/stage/solo" target="_blank" rel="noopener">실시간 개인 현황판 <span aria-hidden="true">↗</span></a>
+      </div></div>
       <div class="card solo-connect"><strong>내 에이전트에 MCP 연결하기</strong> ${me.mcp ? `<span class="conn ok">● 연결됨 ${esc(me.mcp.client)}</span>` : ""}
         <p class="mute">행사 때 연결한 MCP는 그대로 쓸 수 있어요. 처음 연결한다면 안내문을 복사해 Claude Code나 Codex에 붙여 넣으세요.<br>내 계정으로 접속할 수 있는 주소이니 다른 사람에게 공유하지 마세요.</p>
         <button class="act primary" onclick="copySolo(this)">MCP 연결 안내 복사</button></div>`;

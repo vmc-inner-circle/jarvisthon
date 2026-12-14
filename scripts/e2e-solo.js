@@ -58,6 +58,14 @@ else try {
   ])
     assert.equal((await call("/api/me", bad)).status, 401);
   assert.equal((await call("/api/team", A, { team: 1 })).status, 404);
+  assert.match(await (await call("/portal", "")).text(), /href="\/stage\/solo"/);
+  assert.equal((await call("/stage/solo", "")).status, 200);
+  assert.equal((await call("/api/solo-board", "")).status, 401);
+  const empty = await get("/api/solo-board", old);
+  assert.equal(empty.total, 95);
+  assert.equal(empty.mine.rank, null);
+  assert.deepEqual(empty.rows, []);
+  assert.deepEqual(empty.ultra.map(q => q.id).sort(), ["p62", "p97"]);
   assert.equal(verifyToken(secret, old), null);
   const init = await call("/mcp?t=" + old, "", { jsonrpc: "2.0", id: 1, method: "initialize" });
   assert.equal((await init.json()).result.serverInfo.name, "jarvisthon");
@@ -90,6 +98,16 @@ else try {
   assert.equal(saved.fails["bob:p01"], 1);
   assert.equal(saved.fails[alice + ":p01"], undefined);
   assert.match(await submit(old, answer), /PASS.*\n.*1문항/);
+  const first = await get("/api/solo-board", A);
+  assert.equal(first.mine.rank, 1);
+  assert.equal(first.mine.solved, 1);
+  assert.equal(first.levels.reduce((sum, l) => sum + l.solved, 0), 1);
+  assert.equal(first.mine.tag, empty.mine.tag);
+  const other = await get("/api/solo-board", B);
+  assert.equal(other.rows[0].mine, false);
+  assert.equal(other.rows[0].tag, first.mine.tag);
+  assert.ok(!JSON.stringify(other).includes(alice));
+  assert.doesNotMatch(JSON.stringify(other), /참가자|행사|mcpUrl|solvers|answer|method/);
   assert.equal((await get("/api/me", B)).score.solved, 0);
   assert.match(await tool(B, "list_problems", {}), /0문항 해결/);
   assert.doesNotMatch(await tool(A, "list_problems", { only_open: true }), /p01 \|/);
@@ -99,6 +117,25 @@ else try {
   assert.equal((await get("/api/me", token(alice, "다른 이름"))).score.solved, 1);
   assert.equal((await get("/api/me", B)).score.solved, 0);
   assert.match(await submit(B, answer), /PASS/);
+  const tie = await get("/api/solo-board", old);
+  assert.deepEqual(tie.rows.map(r => r.rank), [1, 1]);
+  assert.equal(tie.rows.filter(r => r.mine).length, 1);
+  arena.flush();
+  const file = path.join(tmp, "solo.json");
+  const staged = JSON.parse(fs.readFileSync(file));
+  // 이전에 닫힌 문항은 순위와 포털 양쪽에서 제외한다. 레이스 기록은 개인 모드 것만 쓴다.
+  staged.solved["bob:p61"] = { uid: "bob", name: "사용자", points: 10, difficulty: "초고급" };
+  staged.races = { fixture: { team: "bob", name: "사용자" } };
+  fs.writeFileSync(file, JSON.stringify(staged));
+  process.env.P97_RECORDS = path.join(tmp, "races.jsonl");
+  fs.writeFileSync(process.env.P97_RECORDS, JSON.stringify({ sid: "fixture", state: "finished", ticks: 4824, rank: 1 }));
+  arena = start();
+  const ranked = await get("/api/solo-board", old);
+  assert.equal(ranked.mine.rank, 2);
+  assert.equal(ranked.rows[0].race, 80.4);
+  assert.equal(ranked.rows[0].solved, 1);
+  assert.equal((await get("/api/me", B)).score.solved, 1);
+  assert.doesNotMatch(JSON.stringify(ranked), /fixture|사용자|p61/);
   const board = await get("/api/board", "");
   assert.equal(board.teams.length, 1);
   assert.equal(board.teams[0].solved, 1);
@@ -107,10 +144,12 @@ else try {
   assert.equal(fs.readFileSync(stateFile, "utf8"), event);
   assert.equal(fs.existsSync(logFile), false);
   arena = start(new Date(1).toISOString());
+  assert.equal((await call("/api/solo-board", old)).status, 401);
+  assert.equal((await call("/api/solo-board", A)).status, 401);
   assert.equal((await call("/api/me", A)).status, 401);
   assert.equal((await call("/mcp", A, { method: "tools/list", id: 1 })).status, 401);
   assert.equal((await call("/mcp?t=" + old, "", { method: "tools/list", id: 1 })).status, 401);
-  console.log("PASS 행사 MCP 호환 · 개인 95문항(비용 문항 5개 닫힘) · MCP 실채점 · 계정 분리 · 재접속 · 행사 보존 · 마감");
+  console.log("PASS 개인 현황판 · 동점·레이싱 · 익명화 · 행사 MCP 호환 · 개인 95문항(비용 문항 5개 닫힘) · MCP 실채점 · 계정 분리 · 재접속 · 행사 보존 · 마감");
 } finally {
   server.close();
   arena.flush();

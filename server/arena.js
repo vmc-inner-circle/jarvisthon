@@ -248,6 +248,7 @@ function arenaHandler({ practice, stateFile, logFile, secret, adminKey, baseUrl,
     const byDiff = Object.fromEntries(ORDER.map((d) => [d, 0]));
     for (const [key, s] of Object.entries(state.solved)) {
       if (!key.startsWith(`${team}:`)) continue;
+      if (solo && closedOf(practice.byId.get(key.split(":")[1]))) continue;
       points += s.points; solved += 1;
       if (s.difficulty in byDiff) byDiff[s.difficulty] += 1;
     }
@@ -375,6 +376,59 @@ function arenaHandler({ practice, stateFile, logFile, secret, adminKey, baseUrl,
   }
 
   if (boardOnly) return board;
+
+  // 행사 점수판과 분리한다. 다른 계정은 고정 별칭과 공개할 점수 필드만 전송한다.
+  function soloBoard(viewer) {
+    const open = practice.index.filter((q) => !closedOf(q));
+    const questions = new Map(open.map((q) => [q.id, q]));
+    const levels = ORDER.map((name) => ({
+      name, total: open.filter((q) => q.difficulty === name).length, solved: 0,
+    }));
+    const people = new Map();
+    function participant(uid) {
+      if (!people.has(uid)) {
+        const tag = crypto.createHmac("sha256", secret).update("solo-stage:" + uid).digest("hex").slice(0, 10);
+        people.set(uid, { tag, mine: uid === viewer.uid, solved: 0, points: 0, ultra: [], race: null, rank: null });
+      }
+      return people.get(uid);
+    }
+    const mine = participant(viewer.uid);
+    for (const [key, pass] of Object.entries(state.solved)) {
+      const id = key.slice(key.lastIndexOf(":") + 1);
+      const q = questions.get(id);
+      if (!q || !pass.uid) continue;
+      const row = participant(pass.uid);
+      row.solved++;
+      row.points += pass.points;
+      if (q.difficulty === "초고급") row.ultra.push(id);
+      if (row.mine) {
+        const level = levels.find((l) => l.name === q.difficulty);
+        if (level) level.solved++;
+      }
+    }
+    // 한 번 읽어 둔 개인 레이스 기록에서 각자의 최단 시간만 가져온다.
+    if (questions.has("p97")) {
+      raceBest();
+      for (const [sid, who] of Object.entries(state.races ?? {})) {
+        const row = people.get(who.team);
+        const result = raceCache.finished.get(sid);
+        if (!row || !result) continue;
+        const sec = Math.round(result.ticks * 100 / 60) / 100;
+        if (row.race === null || sec < row.race) row.race = sec;
+      }
+    }
+    const compare = (a, b) => b.solved - a.solved || (a.race ?? Infinity) - (b.race ?? Infinity)
+      || b.ultra.length - a.ultra.length;
+    const rows = [...people.values()].filter((r) => r.solved > 0)
+      .sort((a, b) => compare(a, b) || a.tag.localeCompare(b.tag));
+    rows.forEach((r, i) => {
+      r.rank = i && compare(rows[i - 1], r) === 0 ? rows[i - 1].rank : i + 1;
+    });
+    return {
+      total: open.length, levels, rows, mine, name: viewer.name, closeAt: closeAt(),
+      ultra: open.filter((q) => q.difficulty === "초고급").map(({ id, title }) => ({ id, title })),
+    };
+  }
 
   const mcpUrl = (token) => `${baseUrl}/mcp?t=${token}`;
 
@@ -577,6 +631,7 @@ function arenaHandler({ practice, stateFile, logFile, secret, adminKey, baseUrl,
     const p = url.pathname;
     if (p === "/portal" || p === "/portal/") return page(res, "portal.html"), true;
     if (p === "/board" || p === "/board/") return page(res, "board.html"), true;
+    if (solo && (p === "/stage/solo" || p === "/stage/solo/")) return page(res, "solo-stage.html"), true;
     if (p === "/stage" || p === "/stage/") return page(res, "stage.html"), true;
     if (p === "/api/board" && req.method === "GET") return json(res, 200, eventBoard ? eventBoard() : board()), true;
     if (solo && ["/api/team", "/api/teams", "/api/admin/team", "/api/admin/config", "/api/usage"].includes(p))
@@ -732,6 +787,10 @@ function arenaHandler({ practice, stateFile, logFile, secret, adminKey, baseUrl,
     if (!a) return json(res, 401, { error: "로그인이 만료됐어요. vibemafiaclub.com/jarvisthon/mcp 에서 다시 들어와 주세요" }), true;
     const { user, token } = a;
 
+    if (solo && p === "/api/solo-board" && req.method === "GET") {
+      res.setHeader("cache-control", "private, no-store");
+      return json(res, 200, soloBoard(user)), true;
+    }
     if (p === "/api/me" && req.method === "GET") {
       const team = teamOf(user.uid);
       return json(res, 200, { name: user.name, solo, team: solo ? null : team, teamInfo: !solo && team ? TEAMS[team - 1] : null, score: team ? teamScore(team) : null, mcpUrl: mcpUrl(token), mcp: state.mcp[user.uid] ?? null, closeAt: closeAt(), closed: isClosed(), openAt: openAt(), open: isOpen() }), true;

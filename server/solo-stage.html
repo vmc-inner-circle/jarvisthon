@@ -1,0 +1,278 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex,nofollow">
+<title>개인 실시간 현황판 · 자비스톤</title>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css">
+<style>
+:root{color-scheme:dark;--ink:#0e0e12;--line:#303039;--muted:#a5a5b2;--gold:#ffb32c;--green:#69ebbb;--panel:#18181e}
+*{box-sizing:border-box}
+body{margin:0;background:radial-gradient(ellipse 75% 420px at 22% -8%,#302315,transparent),var(--ink);color:#f7f6f4;font:16px/1.45 Pretendard,system-ui,sans-serif;word-break:keep-all;font-variant-numeric:tabular-nums;min-height:100vh}
+main{width:min(94%,1380px);margin:auto;padding:26px 0 66px}
+[hidden]{display:none!important}
+h1,h2,p{margin:0}
+header,nav,.line,.group,.heading,.person,.tally,.chips,.tools{display:flex;align-items:center;gap:12px}
+header,.line,.heading{justify-content:space-between}
+.brand{font-size:20px;letter-spacing:.16em;color:var(--gold);font-weight:900}
+a,button{display:inline-flex;align-items:center;justify-content:center;gap:7px;min-height:40px;border:1px solid #41414a;border-radius:10px;padding:0 14px;background:#1b1b21;color:inherit;text-decoration:none;font:600 14px Pretendard,system-ui;cursor:pointer}
+button[aria-pressed=true],a:hover,button:hover{background:#30281d;color:var(--gold);border-color:#906c32}
+button:focus-visible,a:focus-visible{outline:3px solid var(--gold);outline-offset:3px}
+svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+#live{font:bold 12px ui-monospace,monospace;color:var(--green);display:inline-flex;align-items:center;gap:7px}
+#live::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor;box-shadow:0 0 11px currentColor}
+#live.off{color:var(--muted)}
+nav{gap:7px}
+#expand{width:40px;padding:0}
+h1{font-size:clamp(26px,3.1vw,44px);letter-spacing:-.055em;line-height:1.18}
+.heading{margin:32px 0 21px;align-items:flex-end}
+.muted,.heading p,.rules{color:var(--muted);font-size:14px}
+.summary{display:grid;grid-template-columns:1fr 1.17fr;align-items:center;border:1px solid #56442b;border-radius:20px;background:radial-gradient(ellipse at 5% 0,#412f1c80,transparent 70%),linear-gradient(110deg,#211e1c,#18181e 65%);padding:clamp(20px,2.4vw,38px);gap:4vw}
+.me{min-width:0}
+.me .line{gap:8px;justify-content:flex-start}
+#name{max-width:63%;text-overflow:ellipsis;white-space:nowrap;overflow:hidden;font-size:19px}
+.badge{display:inline-block;border-radius:6px;background:var(--gold);color:#16130d;padding:3px 8px;font-size:12px;font-weight:800}
+.score{display:flex;align-items:baseline;gap:12px;font-weight:650;color:#c5c3be;font-size:clamp(20px,2.3vw,32px);margin:8px 0}
+.score strong{font-size:clamp(60px,6.3vw,94px);line-height:1.05;color:var(--gold);letter-spacing:-.055em}
+.score small{margin-left:auto;color:white;font-size:clamp(16px,1.7vw,24px)}
+#next{font-size:14px;color:#d4d1cd}
+.levels{display:grid;gap:10px}
+.level{display:grid;align-items:center;grid-template-columns:55px 1fr 64px;gap:14px;font-size:14px;font-weight:650}
+.level span:last-child{text-align:right;color:#d0cfda}
+.track{display:block;position:relative;height:8px;border-radius:6px;background:#ffffff14;overflow:hidden}
+.track i{display:block;height:100%;border-radius:inherit;background:var(--tone,var(--gold));transition:width .5s}
+.boardTitle{margin:32px 0 13px}
+h2{font-size:23px;letter-spacing:-.035em}
+#count{font-size:14px;font-weight:600;color:var(--muted)}
+#record{font-weight:600;color:#ceccd4;font-size:14px}
+#record b{color:var(--gold);margin-left:7px}
+.list{display:grid;gap:7px}
+.row{display:grid;grid-template-columns:64px minmax(165px,1.4fr) minmax(150px,2fr) minmax(90px,.75fr) minmax(120px,1fr) minmax(112px,.9fr);align-items:center;gap:14px;min-height:72px;padding:10px 20px;border-radius:12px;background:var(--panel);border:1px solid #25252d;font-size:18px;font-weight:700}
+.thead{background:transparent;border:none;min-height:39px;color:var(--muted);font-size:13px;font-weight:550}
+.row>div:nth-child(n+4){text-align:center}
+.row.self{background:linear-gradient(100deg,#352b1d,#211e1a);border-color:#ad7c30}
+.rank{text-align:center;color:#b7b7c2;font:700 18px ui-monospace,monospace}
+.podium{color:var(--gold)}
+.person{min-width:0;gap:8px}
+.person b{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.person i{width:9px;height:22px;border-radius:3px;background:var(--tone);flex:none}
+.tally strong{width:36px;font-size:23px;letter-spacing:-.04em}
+.tally .track{flex:1}
+.chips{justify-content:center;gap:6px}
+.chip{padding:3px 8px;border:1px solid #383841;color:#90909d;border-radius:7px;font:600 13px ui-monospace,monospace}
+.chip.done{color:#11121b;background:#8df0cc;border-color:transparent}
+.rules{font-size:13px;margin-top:16px;line-height:1.8}
+.blank,.notice{padding:38px 18px;text-align:center;color:#cbcbd3;border:1px dashed #44444e;border-radius:14px;line-height:1.8}
+.notice{margin:14vh auto;max-width:470px;background:#17171c;border:1px solid var(--line)}
+.notice a{margin-top:18px;color:#15130f;background:var(--gold)}
+#toast{position:fixed;z-index:2;bottom:5vh;left:50%;transform:translateX(-50%);width:min(92vw,510px);background:#272114f7;color:#fff6e2;border:1px solid var(--gold);padding:20px 25px;border-radius:16px;text-align:center;box-shadow:0 14px 60px #0009}
+#toast b{display:block;color:var(--gold);font-size:23px}
+@media(max-width:950px){
+ .row{grid-template-columns:36px minmax(125px,1.15fr) minmax(100px,1.3fr) 70px 110px 90px;gap:9px;padding-inline:10px;font-size:16px}
+ .summary{gap:22px}.level{gap:6px;grid-template-columns:48px 1fr 58px}.score{gap:6px}
+}
+@media(max-width:740px){
+ main{width:92%;padding:17px 0 42px}.brand{font-size:15px;letter-spacing:.1em}header,.group{gap:8px}nav{gap:5px}nav a,button{font-size:13px;padding:0 10px}
+ #expand{display:none}#live{font-size:10px}
+ .heading{align-items:flex-start;flex-direction:column;gap:7px;margin:28px 0 14px}
+ .heading p,.rules{font-size:12px}
+ .summary{grid-template-columns:1fr;padding:19px;gap:18px;border-radius:16px}
+ .levels{gap:8px}.level{font-size:13px}.score strong{font-size:56px}
+ #next{font-size:13px}
+ .boardTitle{flex-wrap:wrap;gap:5px;margin:25px 0 12px}h2{font-size:20px}#record{font-size:12px}
+ .thead{display:none}
+ .row{grid-template-columns:32px minmax(0,1fr) auto;grid-template-areas:"rank name tally" "rank chips points" "rank race race";gap:6px 9px;padding:13px 10px;min-height:0}
+ .rank{grid-area:rank}.person{grid-area:name}.person i,.tally .track{display:none}
+ .tally{grid-area:tally;justify-content:flex-end}.tally strong{width:auto;font-size:20px}
+ .tally strong::after{content:"문제";font-size:13px;margin-left:4px}.chips{grid-area:chips;justify-content:flex-start}.chip{font-size:11px}
+ .points{grid-area:points;color:#c6c6d0;font-size:14px;justify-self:end}.race{grid-area:race;justify-self:start;color:#c6c6d0;font-size:13px}
+ .race:not(.none)::before{content:"레이싱 ";color:var(--muted)}.race.none{display:none}
+}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="group"><span class="brand">JARVISTHON</span><span id="live" class="off">연결 중</span></div>
+    <nav>
+      <a href="/portal">포털로</a>
+      <button id="sound" aria-pressed="false" hidden>소리 켜기</button>
+      <button id="expand" aria-label="전체 화면" hidden><svg viewBox="0 0 24 24"><path d="M9 3H3v6m12-6h6v6M3 15v6h6m12-6v6h-6"/></svg></button>
+    </nav>
+  </header>
+  <section id="notice" class="notice" role="status">개인 기록을 불러오는 중입니다.</section>
+  <section id="stage" hidden>
+    <div class="heading"><h1>개인 실시간 현황판</h1><p id="deadline"></p></div>
+    <div class="summary">
+      <div class="me">
+        <div class="line"><b id="name"></b><span class="badge" id="position"></span></div>
+        <div class="score"><strong id="solved"></strong><span id="total"></span><small id="points"></small></div>
+        <p id="next"></p>
+      </div>
+      <div class="levels" id="levels" aria-label="내 난이도별 해결 수"></div>
+    </div>
+    <div class="line boardTitle">
+      <div class="group"><h2>개인 순위</h2><span id="count"></span></div>
+      <div id="record"></div>
+    </div>
+    <div class="row thead" aria-hidden="true"><span style="text-align:center">순위</span><span>도전자</span><span>해결한 문제</span><div>점수</div><div>초고급</div><div>레이싱 최단</div></div>
+    <div class="list" id="rows"></div>
+    <p class="rules">해결한 문제가 많은 순서로 표시해요. 동점이면 레이싱 최단 기록, 초고급 해결 수 순으로 비교해요.<br>다른 도전자는 별칭으로 표시돼요. <span id="updated"></span></p>
+  </section>
+</main>
+<div id="toast" role="status" hidden></div>
+<script>
+const $ = (id) => document.getElementById(id);
+const esc = (s) => String(s).replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
+const colors = ["#80d8ac","#7bc5ff","#ffc154","#ff937e","#c5a2ff"];
+const reduced = matchMedia("(prefers-reduced-motion: reduce)");
+const fmt = (sec) => `${Math.floor(sec / 60)}:${(sec % 60).toFixed(2).padStart(5,"0")}`;
+const alias = r => "도전자 " + r.tag.slice(0, 5).toUpperCase();
+const bar = (n, total, tone) => `<span class="track" style="--tone:${tone}"><i style="width:${100*n/Math.max(total,1)}%"></i></span>`;
+let previous = null, token = null, timer, audio, controller, bannerTimer;
+const clock = new Intl.DateTimeFormat("ko-KR",{timeZone:"Asia/Seoul",hour12:false,hour:"2-digit",minute:"2-digit",second:"2-digit"});
+
+function announce(b) {
+  if (!previous) return;
+  const fresh = [];
+  for (const r of b.rows) {
+    const seen = previous.get(r.tag) ?? [];
+    for (const id of r.ultra) if (!seen.includes(id)) fresh.push({ r, id });
+  }
+  if (!fresh.length) return;
+  const { r, id } = fresh.find(x => x.r.mine) ?? fresh[0];
+  const q = b.ultra.find(item => item.id === id);
+  const toast = $("toast");
+  toast.innerHTML = `<b>${r.mine ? "내가" : alias(r) + " 님이"} 초고급 문제를 해결했어요!</b>${esc(id)} · ${esc(q.title)}${fresh.length > 1 ? ` 외 ${fresh.length-1}건` : ""}`;
+  toast.hidden = false;
+  clearTimeout(bannerTimer);
+  bannerTimer = setTimeout(() => toast.hidden = true, 4800);
+  if (!reduced.matches) toast.animate([{opacity:0, bottom:"1vh"},{opacity:1, bottom:"5vh"}], {duration:350,easing:"ease-out"});
+  if (audio?.state === "running" && $("sound").getAttribute("aria-pressed") === "true") {
+    [523,659,784,1047].forEach((freq,i) => {
+      const tone = audio.createOscillator(), gain = audio.createGain(), start = audio.currentTime + i*.1;
+      tone.frequency.value = freq;
+      gain.gain.setValueAtTime(.07,start);
+      gain.gain.exponentialRampToValueAtTime(.001,start+.5);
+      tone.connect(gain).connect(audio.destination);
+      tone.start(start); tone.stop(start+.5);
+    });
+  }
+}
+
+function draw(b) {
+  const { mine, total, rows } = b;
+  $("notice").hidden = true;
+  $("stage").hidden = false;
+  $("name").textContent = b.name + " 님";
+  $("position").textContent = mine.rank ? mine.rank + "위" : "첫 도전";
+  $("total").textContent = "/ " + total + "문제";
+  $("solved").textContent = mine.solved;
+  $("points").textContent = mine.points.toLocaleString() + "점";
+  $("next").textContent = !mine.solved ? "한 문제를 해결하면 개인 순위에 올라요." :
+    (mine.solved === total ? "모든 문제를 해결했어요!" : `남은 문제 ${total - mine.solved}개`) + "  ·  내 별칭 " + alias(mine);
+  $("deadline").textContent = new Date(Date.parse(b.closeAt)-1).toLocaleDateString("ko-KR",{timeZone:"Asia/Seoul",year:"numeric",month:"long",day:"numeric"}) + "까지 · 한국 시간";
+  $("levels").innerHTML = b.levels.map((l,i) =>
+    `<div class="level"><span>${esc(l.name)}</span>${bar(l.solved,l.total,colors[i])}<span>${l.solved} / ${l.total}</span></div>`).join("");
+  $("count").textContent = rows.length + "명";
+  const best = rows.filter(r => r.race !== null).sort((a,b) => a.race-b.race)[0];
+  $("record").innerHTML = "레이싱 최단 기록<b>" + (best ? fmt(best.race) : "—") + "</b>";
+  const box = $("rows");
+  const old = new Map([...box.querySelectorAll("[data-tag]")].map(el => [el.dataset.tag,el.getBoundingClientRect().top]));
+  const html = rows.map(r => {
+    const tone = r.mine ? "#ffb32c" : colors[parseInt(r.tag.slice(0,2),16)%colors.length];
+    return `<div class="row${r.mine ? " self" : ""}" data-tag="${r.tag}" style="--tone:${tone}">
+      <div class="rank${r.rank<=3 ? " podium" : ""}">${r.rank}</div>
+      <div class="person"><i></i><b>${r.mine ? esc(b.name) : alias(r)}</b>${r.mine ? '<span class="badge">나</span>' : ""}</div>
+      <div class="tally"><strong>${r.solved}</strong>${bar(r.solved,total,tone)}</div>
+      <div class="points">${r.points.toLocaleString()}점</div>
+      <div class="chips">${b.ultra.map(q => `<span class="chip${r.ultra.includes(q.id) ? " done" : ""}" title="${esc(q.title)}" aria-label="${esc(q.id)} ${r.ultra.includes(q.id) ? "해결" : "미해결"}">${esc(q.id)}</span>`).join("")}</div>
+      <div class="race${r.race === null ? " none" : ""}">${r.race === null ? "—" : fmt(r.race)}</div>
+    </div>`;
+  }).join("") || '<div class="blank">아직 첫 해결자가 없어요.<br>포털에서 문제를 골라 첫 기록을 남겨 보세요.</div>';
+  box.innerHTML = html;
+  if (!reduced.matches) {
+    for (const el of box.querySelectorAll("[data-tag]")) {
+      const dy = old.get(el.dataset.tag) - el.getBoundingClientRect().top;
+      if (dy) el.animate([{transform:`translateY(${dy}px)`},{transform:"none"}],{duration:700,easing:"cubic-bezier(.2,.8,.2,1)"});
+    }
+  }
+  announce(b);
+  previous = new Map(rows.map(r => [r.tag, r.ultra]));
+}
+
+function clearBoard() {
+  previous = null;
+  $("toast").hidden = $("stage").hidden = true;
+  $("notice").hidden = false;
+  $("notice").textContent = "개인 기록을 불러오는 중입니다.";
+  $("rows").replaceChildren();
+}
+function status(message, online = false) {
+  $("live").textContent = message;
+  $("live").classList.toggle("off",!online);
+}
+function login() {
+  clearBoard();
+  status("로그인 필요");
+  $("notice").innerHTML = '개인 현황판은 포털에 로그인한 뒤 볼 수 있어요.<br><a href="https://www.vibemafiaclub.com/jarvisthon/mcp">자비스톤 포털 로그인</a>';
+}
+
+async function refresh() {
+  clearTimeout(timer);
+  controller?.abort();
+  const request = controller = new AbortController();
+  const current = localStorage.getItem("jt_token");
+  if (token !== current) { clearBoard(); token = current; }
+  if (!token) return login();
+  if (document.hidden) { status("일시 정지"); return; }
+  const timeout = setTimeout(() => request.abort(), 10000);
+  try {
+    const res = await fetch("/api/solo-board", { headers:{authorization:"Bearer "+current},cache:"no-store",signal:request.signal });
+    if (controller !== request) return;
+    if (res.status === 401 || res.status === 404) {
+      login();
+      controller = null;
+      return;
+    }
+    if (!res.ok) throw new Error();
+    const b = await res.json();
+    if (controller !== request || current !== localStorage.getItem("jt_token")) return;
+    const snapshot = JSON.stringify(b);
+    if (snapshot !== last || !previous) draw(b);
+    last = snapshot;
+    status("LIVE",true);
+    $("updated").textContent = "3초마다 갱신 · " + clock.format(new Date());
+  } catch {
+    if (controller !== request) return;
+    status("재연결 중");
+    if (!previous) $("notice").textContent = "기록을 불러오지 못했어요. 잠시 뒤 다시 시도합니다.";
+  } finally {
+    clearTimeout(timeout);
+    if (controller === request && !document.hidden) timer = setTimeout(refresh,3000);
+  }
+}
+
+let last;
+document.addEventListener("visibilitychange", refresh);
+window.addEventListener("storage", e => { if (!e.key || e.key === "jt_token") refresh(); });
+window.addEventListener("pageshow", e => { if (e.persisted) refresh(); });
+if (document.fullscreenEnabled) {
+  $("expand").hidden = false;
+  $("expand").onclick = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen()).catch(() => {});
+}
+if (window.AudioContext || window.webkitAudioContext) {
+  $("sound").hidden = false;
+  $("sound").onclick = async () => {
+    const on = $("sound").getAttribute("aria-pressed") !== "true";
+    if (on) { audio ??= new (window.AudioContext || window.webkitAudioContext)(); await audio.resume(); }
+    $("sound").setAttribute("aria-pressed",String(on));
+    $("sound").textContent = on ? "소리 끄기" : "소리 켜기";
+  };
+}
+refresh();
+</script>
+</body>
+</html>
