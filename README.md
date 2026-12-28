@@ -99,6 +99,7 @@ DISCORD_TOKEN=… ALLOWED_GUILDS=<서버ID> STATE_FILE=./state.json node index.j
 ```
 
 - 런타임 접속 주소: `wss://<호스트>/runtime` (기본값은 `runtime/cli.js`의 `DEFAULT_SERVER`), 상태: `GET /health`
+- **봇 끄기**: `DISCORD_BOT=off`면 디스코드에 접속하지 않고 포털·MCP·채점만 돈다. 2026-12-29부터 `server/fly.toml`에 넣어 봇을 꺼 둔 상태 — 다시 켜려면 그 줄을 지우고 배포한다
 - 봇 권한: 메시지 읽기·보내기, **웹훅 관리**(에이전트 이름·사진을 웹훅으로 보인다). 개발자 포털에서 **Message Content Intent**를 켠다
 - 진행 상황은 웹훅 메시지 하나를 1.5초마다 고쳐 쓴다(채널 전송 한도)
 - `state.json`: 런타임 키 ↔ 디스코드 사용자 연결

@@ -9,8 +9,10 @@ import { createChallenge } from "./challenge.js";
 import { createArena } from "./arena.js";
 
 const PORT = Number(process.env.PORT || 8787);
+// DISCORD_BOT=off면 디스코드에 접속하지 않고 포털·MCP·채점만 돌린다(행사 후 봇 종료, 12/29)
+const botOff = process.env.DISCORD_BOT === "off";
 const token = process.env.DISCORD_TOKEN;
-if (!token) {
+if (!token && !botOff) {
   console.error("DISCORD_TOKEN이 필요합니다");
   process.exit(1);
 }
@@ -76,4 +78,5 @@ for (const sig of ["SIGINT", "SIGTERM"]) process.on(sig, () => {
 const wss = new WebSocketServer({ server, path: "/runtime" });
 wss.on("connection", (ws) => hub.onRuntime(ws));
 server.listen(PORT, () => console.log(`jarvisthon server :${PORT}`));
-await discord.attach(hub);
+if (botOff) console.log("discord off (DISCORD_BOT=off)");
+else await discord.attach(hub);
